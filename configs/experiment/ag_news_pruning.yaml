@@ -4,7 +4,7 @@ defaults:
   - override /model: bert_base
   - override /attack: x4_backdoor
 
-experiment_name: ag_news_wp1
+experiment_name: ag_news_pruning
 device: auto
 evaluation_split: validation
 data:

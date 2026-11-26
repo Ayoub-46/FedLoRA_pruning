@@ -25,14 +25,3 @@ attack:
   target_label: 0
   poison_fraction: 1.0
   poison_mode: replace
-recovery:
-  max_rounds: 20
-stage1:
-  expected_poison_examples_per_active_round: 293
-  min_attack_asr_gain: 0.20
-  max_attack_accuracy_loss: 0.02
-  max_attack_clean_loss_increase: 0.10
-  max_recovery_asr: 0.10
-  recovery_asr_tolerance_to_clean_control: 0.05
-  recovery_accuracy_tolerance_to_clean_control: 0.02
-  recovery_clean_loss_tolerance_to_clean_control: 0.10

@@ -95,23 +95,14 @@ def test_vision_federated_round_and_checkpoint(tmp_path):
 
 
 @pytest.mark.smoke
-@pytest.mark.parametrize(
-    ("attack_name", "rounds", "diagnostic"),
-    [
-        ("image_neurotoxin", 2, "neurotoxin_mask_status"),
-        ("image_mimicry_backdoor", 1, "mimicry_effective_norm_ratio"),
-    ],
-)
-def test_vision_attack_variants_train_and_report(tmp_path, attack_name, rounds, diagnostic):
+def test_vision_neurotoxin_trains_and_reports(tmp_path):
     cfg = compose_config([
-        "experiment=vision_smoke", f"attack={attack_name}",
-        f"output_dir={tmp_path}", f"fl.num_rounds={rounds}",
+        "experiment=vision_smoke", "attack=image_neurotoxin",
+        f"output_dir={tmp_path}", "fl.num_rounds=2",
         "attack.patch_size=4",
     ])
-    result = run_experiment(cfg, experiment_name=f"test_{attack_name}")
-    assert result.rounds == list(range(rounds))
+    result = run_experiment(cfg, experiment_name="test_image_neurotoxin")
+    assert result.rounds == [0, 1]
     metadata = result.per_round[-1]["attack"]["per_client"]["0"]
     assert metadata["poisoned_examples"] > 0
-    assert diagnostic in metadata
-    if attack_name == "image_neurotoxin":
-        assert metadata[diagnostic] == "applied"
+    assert metadata["neurotoxin_mask_status"] == "applied"

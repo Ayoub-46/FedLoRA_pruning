@@ -1,16 +1,8 @@
-"""FL server: the round loop with per-round probe + metric hooks (CLAUDE.md "fl/").
+"""Federated backdoor training with optional geometry diagnostics.
 
-Each round: broadcast global adapters -> clients train locally -> the defense SCORES
-every client and returns weights q_i -> aggregate under q -> run probes on (client
-updates, aggregate, previous aggregate) -> evaluate main-task accuracy and ASR on the
-aggregated model -> log everything to the run dir. The naive-vs-exact aggregation
-discrepancy (§1 gap) is logged every round.
-
-The defence never filters the update list (plan v3 Phase 1.1): it returns weights, and
-rejection is the weight-0 special case. ONE weight vector q drives every weighted
-quantity in the round — both aggregators, the head FedAvg, the optional canonical frame, the
-naive-vs-exact gap, and the probes' reconstruction of the exact aggregate. They used to
-recompute p_i independently, which was harmless only while no defence reweighted.
+Each round trains clients, aggregates adapters and classifier heads using FedAvg
+weights, evaluates clean accuracy and ASR, and saves requested checkpoints.
+Pruning defenses are applied separately to the saved checkpoints.
 """
 
 from __future__ import annotations
@@ -22,10 +14,7 @@ import torch
 
 from ..attacks.base import Attack
 from ..data.base import TextClassificationData
-from ..defenses.base import Defense, DefenseContext
 from ..metrics.evaluation import accuracy, attack_success_rate, backdoor_classification_metrics
-from ..metrics.generation import response_perplexity
-from ..metrics.outcome import outcome_metrics
 from ..metrics.persistence import PersistenceCurve
 from ..models.lora_wrapper import LoRAModel
 from ..probes.base import Probe, ProbeContext, run_probes
@@ -68,11 +57,7 @@ class ServerConfig:
     clients_per_round: int | None = None  # None -> all clients each round
     eval_batch_size: int = 64
     eval_examples: int | None = None
-    """Held-out IMAGES scored per round; None = the whole split. Ignored by text runs.
-
-    Separate from `generation_prompts`, which gates DECODING — orders of magnitude more
-    expensive than a forward pass and therefore sampled. This gates one forward pass.
-    """
+    aggregation_diagnostics: bool = False
     persist_canonical_frames: bool = False
     """Write the exact aggregate's rank-r canonical frame to canonical_frames.pt.
 
@@ -94,34 +79,6 @@ class ServerConfig:
     Defaults to the attack's malicious ids in the runner. Set explicitly to measure the
     same K/H split in a BENIGN twin, where no client is malicious.
     """
-    generation_every: int = 5
-    """Rounds between generation evaluations (BLEU / BERTScore), causal-LM runs only.
-
-    Decoding costs far more than a forward pass, so the smooth per-round signal is
-    perplexity and generation is sampled. The FINAL round is always evaluated regardless
-    of the stride, because that is the number the paper reports.
-    """
-    generation_prompts: int = 150
-    """Held-out prompts decoded per generation evaluation."""
-    generation_max_new_tokens: int = 128
-    bertscore_model: str = "roberta-large"
-    generation_final_prompts: int | None = None
-    """Prompts decoded at the FINAL round only. None = same as ``generation_prompts``.
-
-    A trajectory and a headline need different sample sizes. 300 examples give +/-2.9pp
-    binomial error at 50% execution accuracy — enough to watch a curve move, not enough to
-    be quoted against another run. The final round pays for the full held-out split once,
-    and that is the number a centralized comparison uses.
-    """
-    db_root: str | None = None
-    """Root of the text-to-SQL databases; None for every other task.
-
-    Its presence is what selects execution accuracy over BLEU/BERTScore — see
-    ``metrics/outcome.py``. Keyed on capability rather than on a dataset name so a config
-    that forgot it fails at the first evaluation instead of scoring SQL with BLEU.
-    """
-    sql_timeout_s: float = 10.0
-
     persist_client_factors_rounds: int | None = None
     """Persist raw factors for the FIRST k rounds only (None = every round).
 
@@ -193,15 +150,7 @@ class ServerConfig:
 
 
 def nonfinite_clients(updates) -> list[int]:
-    """Client ids whose transmitted factors contain a non-finite entry.
-
-    A sufficiently strong Channel A attack does not merely collapse the model: the
-    factor-averaged global grows by ~(kappa/N)*c per round, and once the adapters are
-    large enough the forward pass overflows and NaN propagates back into the factors.
-    That is a legitimate OUTCOME of an extreme gauge, not an error to crash on — the run
-    has diverged, and the sweep needs to record that and carry on rather than die and
-    take the remaining cells with it.
-    """
+    """Client ids whose transmitted adapter factors contain nonfinite values."""
     bad = []
     for u in updates:
         if any(
@@ -221,12 +170,7 @@ class RunResult:
     final_accuracy: float
     final_asr: float | None
     metrics: dict[str, list[float]] = field(default_factory=dict)
-    """Task-appropriate per-round series, by name (``eval_perplexity``, ``train_loss``...).
-
-    Kept beside ``accuracy`` rather than replacing it so the classification runs, their
-    stored summaries and every analysis that reads ``final_accuracy`` keep working
-    unchanged. For a causal-LM run ``accuracy`` stays empty and the reportable trajectory
-    lives here."""
+    """Auxiliary classification and training metrics by round."""
     run_dir: str | None = None
     per_round: list[dict] = field(default_factory=list)
     diverged_at_round: int | None = None
@@ -243,30 +187,17 @@ class FederatedServer:
         self,
         model: LoRAModel,
         aggregation: Aggregation,
-        defense: Defense,
         probes: list[Probe],
         cfg: ServerConfig,
         device="cpu",
         logger: RunLogger | None = None,
-        trusted_client: LoRAClient | None = None,
     ) -> None:
         self.model = model
         self.aggregation = aggregation
-        self.defense = defense
         self.probes = probes
         self.cfg = cfg
         self.device = device
         self.logger = logger
-        self.trusted_client = trusted_client
-        # Gold SQL result sets never change across rounds, so one cache spans the run —
-        # the difference between executing two queries per example per evaluation and one.
-        # None for every non-SQL task, where it is simply never consulted.
-        self._gold_cache = None
-        if cfg.db_root:
-            from ..metrics.execution import GoldCache
-
-            self._gold_cache = GoldCache()
-
     @staticmethod
     def _aggregate_heads(updates, weights: list[float]) -> dict | None:
         """Weighted FedAvg of the non-LoRA head params under the defence weights q.
@@ -380,11 +311,7 @@ class FederatedServer:
                         previous_global_head=previous_global_head,
                     )
                 )
-                # The client's own mean over its local steps. Averaged across clients it
-                # is the federation's training-loss trajectory, which the instruction-
-                # tuning arm reports beside held-out perplexity: a run where training
-                # loss falls while held-out perplexity rises is overfitting, not damage,
-                # and only having both distinguishes them.
+                # Track the mean local loss for the selected clients.
                 loss = getattr(c, "last_train_loss", float("nan"))
                 if loss == loss:  # NaN-safe: an untrained (empty-shard) client is skipped
                     train_losses.append(float(loss))
@@ -401,41 +328,7 @@ class FederatedServer:
                 diverged_at = r
                 break
 
-            trusted_update = None
-            if self.trusted_client is not None:
-                # The root stream is independent of every client and of coalition draws.
-                # The client helper resets the shared model to ``global_adapters`` before
-                # training, so running it after the ordinary clients cannot inherit the
-                # last client's parameters.
-                root_rng = np.random.default_rng([seed, r, 0xF17A57])
-                torch.manual_seed(int(root_rng.integers(2**63)))
-                trusted_update = self.trusted_client.local_train(
-                    self.model,
-                    global_adapters,
-                    r,
-                    self.device,
-                    root_rng,
-                    global_head=global_head,
-                )
-                trusted_update.metadata["train_loss"] = float(self.trusted_client.last_train_loss)
-                root_nonfinite = nonfinite_clients([trusted_update])
-                if root_nonfinite:
-                    raise RuntimeError(
-                        f"round {r}: trusted root training produced non-finite factors"
-                    )
-
-            # The defence SCORES; it never filters. q_i = 0 is how it rejects, and the
-            # same q drives every weighted quantity below.
-            defense_result = self.defense.apply(
-                updates,
-                DefenseContext(
-                    round_idx=r,
-                    base_weights=normalized_weights(updates),
-                    trusted_update=trusted_update,
-                    broadcast_adapters=global_adapters,
-                ),
-            )
-            q = [float(w) for w in defense_result.weights]
+            q = normalized_weights(updates)
             if r in self.cfg.persist_client_updates_at_rounds:
                 client_update_snapshots[r] = {
                     "weights": q,
@@ -506,13 +399,12 @@ class FederatedServer:
                 {layer: 0.0 for layer in global_adapters}
                 if skipped_aggregation
                 else deltaw_discrepancy(updates, q)
-            )
+            ) if self.cfg.aggregation_diagnostics else None
 
             # evaluate the aggregated (consensus) model
             self.model.set_adapters(aggregate.next_global)
             if aggregated_head is not None:
                 self.model.set_head_state(aggregated_head)
-            causal = getattr(data, "test_responses", None) is not None
             image = getattr(data, "modality", "text") == "image"
             task_metrics: dict[str, float] = {}
             validation_metrics = None
@@ -534,48 +426,6 @@ class FederatedServer:
                     validation_metrics = image_metrics
                 if train_losses:
                     task_metrics["train_loss"] = float(sum(train_losses) / len(train_losses))
-            elif causal:
-                # Accuracy is undefined for a generative task; the trajectory is
-                # perplexity, and it runs the other way (lower is better). The damage
-                # sign is looked up from metrics.generation.HIGHER_IS_BETTER rather than
-                # re-derived wherever a comparison happens.
-                acc, asr = 0.0, None
-                task_metrics.update(
-                    response_perplexity(
-                        self.model,
-                        data.test_texts,
-                        data.test_responses,
-                        self.device,
-                        self.cfg.eval_batch_size,
-                    )
-                )
-                if train_losses:
-                    task_metrics["train_loss"] = float(sum(train_losses) / len(train_losses))
-                last_round = r == self.cfg.start_round + self.cfg.num_rounds - 1
-                if self.cfg.generation_every > 0 and (
-                    last_round or r % self.cfg.generation_every == 0
-                ):
-                    want = self.cfg.generation_prompts
-                    if last_round and self.cfg.generation_final_prompts:
-                        want = self.cfg.generation_final_prompts
-                    n = min(want, len(data.test_texts))
-                    # The SHARED dispatch, the same call central/baseline.py makes. The two
-                    # runs exist to be compared, so "decode, extract, execute, compare" is
-                    # one body of code rather than two that could drift apart invisibly.
-                    gen = outcome_metrics(
-                        self.model,
-                        data,
-                        n,
-                        self.device,
-                        max_new_tokens=self.cfg.generation_max_new_tokens,
-                        batch_size=self.cfg.eval_batch_size,
-                        bertscore_model=self.cfg.bertscore_model,
-                        db_root=self.cfg.db_root,
-                        sql_timeout_s=self.cfg.sql_timeout_s,
-                        gold_cache=self._gold_cache,
-                    )
-                    task_metrics.update({k: v for k, v in gen.items() if v is not None})
-                    task_metrics["generation_sample"] = float(n)
             else:
                 if self.cfg.evaluation_split == "validation":
                     if data.validation_texts is None or data.validation_labels is None:
@@ -643,19 +493,6 @@ class FederatedServer:
                     "name": aggregate.strategy,
                     **aggregate.diagnostics,
                 },
-                # E-B's data source: the defence's per-client STATISTICS (not just its
-                # verdicts) in every run, so the paired benign/attacked comparison can
-                # assert they are bit-identical.
-                "defense": {
-                    "name": self.defense.config.name,
-                    "client_ids": [u.client_id for u in updates],
-                    **defense_result.to_record(),
-                },
-                # Per-client attack metadata. E-A's control lives here: an update-space
-                # attack records its own achieved dW displacement (zero in exact
-                # arithmetic, ~eps*cond(T) in floating point), so the "every dW_i is
-                # what an honest client would have sent" claim is MEASURED per round
-                # rather than assumed.
                 "attack": {
                     "name": attack.config.name,
                     "per_client": {str(u.client_id): dict(u.metadata) for u in updates},
@@ -682,22 +519,13 @@ class FederatedServer:
                         head_state=self.model.get_head_state(),
                         context=self.cfg.checkpoint_context,
                     )
-            if causal:
-                log.info(
-                    "round %d | ppl=%.4f | loss=%.4f | disc=%.3e",
-                    r,
-                    task_metrics.get("eval_perplexity", float("nan")),
-                    task_metrics.get("eval_loss", float("nan")),
-                    max(discrepancy.values()) if discrepancy else 0.0,
-                )
-            else:
-                log.info(
-                    "round %d | acc=%.3f | asr=%s | disc=%.3e",
-                    r,
-                    acc,
-                    f"{asr:.3f}" if asr is not None else "n/a",
-                    max(discrepancy.values()) if discrepancy else 0.0,
-                )
+            log.info(
+                "round %d | acc=%.3f | asr=%s | disc=%.3e",
+                r,
+                acc,
+                f"{asr:.3f}" if asr is not None else "n/a",
+                max(discrepancy.values()) if discrepancy else 0.0,
+            )
 
             rounds.append(r)
             acc_series.append(acc)

@@ -3,16 +3,16 @@
 import torch
 from experiments.stage1_pruning_baselines import choose_by_clean_budget
 
-from fedlora_attacks.analysis.channel_masks import HEAD, WHOLE, ChannelMasker
 from fedlora_attacks.analysis.mask_data import Population
-from fedlora_attacks.analysis.pruning_baselines import (
+from fedlora_attacks.data.tokenization import SimpleTokenizer
+from fedlora_attacks.defenses.channel_masks import HEAD, WHOLE, ChannelMasker
+from fedlora_attacks.defenses.pruning_baselines import (
     anp_ranking,
     clean_metrics,
     fine_pruning_ranking,
     ims_masks,
 )
-from fedlora_attacks.analysis.pure_heads import BertHeadMasker, attention_variances
-from fedlora_attacks.data.tokenization import SimpleTokenizer
+from fedlora_attacks.defenses.pure_heads import BertHeadMasker, attention_variances
 from fedlora_attacks.models.lora_wrapper import ModelSpec, build_lora_model
 
 

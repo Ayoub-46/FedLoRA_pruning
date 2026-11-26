@@ -1,4 +1,4 @@
-"""Binary output-channel gates for fixed-checkpoint Stage 1 diagnostics.
+"""Reversible output-channel gates for checkpoint defenses and attack diagnostics.
 
 Whole-model gates multiply an eligible projection's entire output, including
 its bias. Adapter gates multiply only the LoRA contribution. Classifier gates

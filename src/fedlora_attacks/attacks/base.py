@@ -1,28 +1,7 @@
-"""Attack interface + registry (CLAUDE.md "attacks/", plan §3 X1-X4 / v3 §1.2).
+"""Backdoor attack hooks for poisoning, pruning-aware training, and update projection.
 
-An attack can act at several points in a client's round; each hook defaults to a
-no-op so a concrete attack overrides only what it needs:
-  - ``poison_dataset``   : data-space poisoning (X4 backdoor).
-  - ``loss_penalty``     : an added local-objective term (X2 low-rank steering).
-  - ``transform_update`` : post-training GL(r) transform of (A, B) (Channel A / B).
-
-PURITY CONTRACT (plan v3 Phase 1.2). Every attack declares the hooks it uses in
-``HOOKS`` and the round state it reads in ``SEES``, and tests/test_attack_contract.py
-enforces both. This is what makes v3's central claim — "the coalition trains honestly
-and only re-expresses what it transmits" — checkable rather than asserted. An
-update-space-only attack declares ``HOOKS = {"transform_update"}`` and must leave
-``poison_dataset`` and ``loss_penalty`` at the ``BaseAttack`` identity, so no poisoned
-data and no modified objective can enter through a side door.
-
-The run-level bit-identity claim only holds at the injection round (from round 2 the
-attacked run's global has moved, so coalition updates legitimately diverge from the
-benign twin's). The unit test is what holds every round.
-
-Persistence (plan §3 outcome variable) is driven by ``attack_stop_round``: a
-malicious client injects only while ``is_active`` is True; afterwards it trains
-benignly and we watch ASR decay. ``apply_trigger``/``target_label`` let the metrics
-layer build the triggered ASR evaluation set. v3 attacks define no target label, so
-ASR is None and persistence is inert for them without any code change.
+Concrete attacks declare their hooks and visible round state. Attack windows are
+controlled by attack_start_round, attack_stop_round, and optional active_rounds.
 """
 
 from __future__ import annotations
@@ -38,7 +17,7 @@ from ..utils.registry import Registry
 
 #: The hooks an attack may override. ``HOOKS`` declarations are checked against these.
 ATTACK_HOOKS = (
-    "poison_dataset", "poison_images", "loss_penalty", "batch_penalty",
+    "poison_dataset", "poison_images", "batch_penalty",
     "projected_batch", "paired_batch_loss", "transform_update",
 )
 
@@ -58,20 +37,10 @@ ATTACK_VISIBLE = (
 
 @dataclass
 class AttackContext:
-    """What a client's attack hooks may see at ``transform_update`` time.
+    """Broadcast model state available to a client update transformation.
 
-    Deliberately narrow. The current and previous globals are broadcast model states;
-    they expose no other client's data or current-round update. Neurotoxin uses their
-    difference to estimate which parameter coordinates benign clients update most.
-
-    What is absent is the point: no other client's update, no other client's data. One
-    ``Attack`` instance is shared by every client and clients train sequentially, so an
-    attack COULD cache a benign client's update as it goes past and read it when a later
-    coalition member runs. That would be server compromise. ``SEES`` declares the
-    intent and tests/test_attack_contract.py tests the behaviour, by perturbing a
-    non-coalition client's data and asserting the coalition's transmitted factors do not
-    move at the injection round.
-    """
+    It contains no other client's data or current-round update. Neurotoxin
+    uses consecutive broadcasts to identify frequently changing coordinates."""
 
     round_idx: int
     client_id: int
@@ -80,20 +49,6 @@ class AttackContext:
     previous_global_adapters: AdapterDict | None = None
     global_head: dict[str, torch.Tensor] | None = None
     previous_global_head: dict[str, torch.Tensor] | None = None
-
-
-@dataclass(frozen=True)
-class CleanUpdateReference:
-    """One client's unpoisoned local update from the same incoming broadcast.
-
-    Constructed inside that client's training call. It contains neither another
-    client's data nor any current-round upload from the server.
-    """
-
-    broadcast_adapters: AdapterDict
-    clean_adapters: AdapterDict
-    broadcast_head: dict[str, torch.Tensor] | None
-    clean_head: dict[str, torch.Tensor] | None
 
 
 @dataclass
@@ -150,14 +105,6 @@ class Attack(Protocol):
         self, images, labels: list[int], client_id: int, round_idx: int,
         rng: np.random.Generator,
     ) -> tuple[object, list[int]]: ...
-    def needs_clean_reference(self, client_id: int, round_idx: int) -> bool: ...
-    def loss_penalty(
-        self,
-        model,
-        client_id: int,
-        round_idx: int,
-        reference: CleanUpdateReference | None = None,
-    ) -> torch.Tensor | float: ...
     def batch_penalty(
         self, model, client_id: int, round_idx: int, clean_inputs,
         clean_labels: list[int], batch_indices, device,
@@ -171,11 +118,6 @@ class Attack(Protocol):
         self, model, client_id: int, round_idx: int, clean_inputs,
         clean_labels: list[int], poisoned_labels: list[int], batch_indices, device,
     ) -> tuple[torch.Tensor, torch.Tensor | None, dict[int, torch.Tensor], float]: ...
-    def reference_diagnostics(
-        self,
-        update: ClientUpdate,
-        reference: CleanUpdateReference,
-    ) -> dict: ...
     def transform_update(self, update: ClientUpdate, ctx: AttackContext) -> ClientUpdate: ...
     def apply_trigger(self, text: str) -> str: ...
     def apply_image_trigger(self, pixels): ...
@@ -187,13 +129,7 @@ ATTACKS: Registry[type[Attack]] = Registry("attack")
 
 
 class BaseAttack:
-    """Default no-op implementation; concrete attacks subclass and override hooks.
-
-    Subclasses MUST declare ``HOOKS`` (which of ``ATTACK_HOOKS`` they override) and, if
-    they override ``transform_update``, ``SEES`` (which ``AttackContext`` fields they
-    read). Both are enforced by tests/test_attack_contract.py in both directions: an
-    undeclared override fails, and a declared-but-unused hook fails.
-    """
+    """Default no-op hooks; subclasses declare the hooks and broadcast state they use."""
 
     HOOKS: frozenset[str] = frozenset()
     SEES: frozenset[str] = frozenset()
@@ -221,11 +157,6 @@ class BaseAttack:
     def poison_images(self, images, labels, client_id, round_idx, rng):
         return images, labels
 
-    def needs_clean_reference(self, client_id: int, round_idx: int) -> bool:
-        return False
-
-    def loss_penalty(self, model, client_id, round_idx, reference=None):
-        return 0.0
 
     def batch_penalty(
         self, model, client_id, round_idx, clean_inputs, clean_labels,
@@ -247,9 +178,6 @@ class BaseAttack:
         poisoned_labels, batch_indices, device,
     ):
         raise NotImplementedError("projected_batch requires an attack implementation")
-
-    def reference_diagnostics(self, update, reference):
-        return {}
 
     def transform_update(self, update: ClientUpdate, ctx: AttackContext) -> ClientUpdate:
         return update

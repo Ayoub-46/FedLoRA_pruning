@@ -370,19 +370,15 @@ def factored_frobenius_norm(A: Tensor, B: Tensor) -> float:
     return torch.linalg.norm(Ra @ Rb.transpose(-2, -1)).item()
 
 
-# -- dW-measurable kernels a robust aggregator needs (plan v3 §6b) --------------------
-# Every statistic a deployed defence computes is available from the factors at
-# O((n+m)r^2 + r^3), with nothing of size n*m ever formed. That is the point of §6b:
-# representation-independence is CHEAP, so factor-space statistics have no efficiency
-# excuse and the trap cell of the defence matrix is harder to defend, not easier.
+# -- Effective-update geometry from LoRA factors -----------------------------------
+# These kernels compute norms, distances, and alignment without forming an n*m update.
 
 
 def deltaw_frobenius_norm(A: Tensor, B: Tensor) -> float:
     """||A @ B||_F = sqrt(tr((A^T A)(B B^T))) — two r x r Grams and a trace.
 
-    The quantity ``norm_bound`` clips on, and the one C2 is a claim about: it is a
-    function of dW alone, so the gauge (A, B) -> (A inv(T), T B) leaves it EXACTLY
-    fixed, and a bound on it cannot see Channel A no matter how it is tuned.
+    This is a function of dW alone, so the gauge transform
+    (A, B) -> (A inv(T), T B) leaves the quantity unchanged.
 
     Same asymptotic cost as the QR route but a smaller constant (no orthogonalization).
     The trade is numerical: the Gram form squares the condition number, so it is right

@@ -7,7 +7,8 @@ import pytest
 import torch
 from experiments.stage1_pruning_baselines import restore_trainable, trainable_snapshot
 
-from fedlora_attacks.analysis.block_defenses import (
+from fedlora_attacks.analysis.mask_data import Population
+from fedlora_attacks.defenses.block_defenses import (
     ANPConfig,
     activation_scores,
     anp_ascent,
@@ -16,8 +17,7 @@ from fedlora_attacks.analysis.block_defenses import (
     fraction_mask,
     threshold_mask,
 )
-from fedlora_attacks.analysis.ims_vit import CLIPBlockMasker
-from fedlora_attacks.analysis.mask_data import Population
+from fedlora_attacks.defenses.ims_vit import CLIPBlockMasker
 from test_ims_native import Images, TinyCLIP
 
 

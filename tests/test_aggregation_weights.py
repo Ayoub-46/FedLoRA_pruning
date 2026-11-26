@@ -1,19 +1,10 @@
-"""Defense weights must be applied consistently across aggregation and metrics."""
+"""Aggregation weights must be applied consistently to adapters, heads, and diagnostics."""
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 import torch
 
-from fedlora_attacks.defenses.base import (
-    ACCEPT,
-    DefenseContext,
-    DefenseResult,
-    NoDefense,
-    build_defense,
-)
-from fedlora_attacks.defenses.base import DefenseConfig as DCfg
 from fedlora_attacks.fl.aggregation import (
     ExactDeltaWAggregation,
     FedITNaiveAggregation,
@@ -56,18 +47,6 @@ def _renormalized_over(updates, keep: set[int]) -> list[float]:
 # -- the interface ---------------------------------------------------------------------
 
 
-def test_no_defense_returns_the_protocol_weights_and_accepts_everyone():
-    updates = _make_updates()
-    ctx = DefenseContext(round_idx=0, base_weights=normalized_weights(updates))
-    result = NoDefense(DCfg(name="none")).apply(updates, ctx)
-
-    assert isinstance(result, DefenseResult)
-    assert result.weights == pytest.approx(normalized_weights(updates))
-    assert result.verdicts == {u.client_id: ACCEPT for u in updates}
-    # NoDefense judges nothing, so it has no statistics to be blind with.
-    assert result.per_client_stats == {}
-
-
 def test_weight_vector_is_validated():
     updates = _make_updates(num_clients=3)
     with pytest.raises(ValueError, match="expected 3 weights"):
@@ -76,16 +55,12 @@ def test_weight_vector_is_validated():
         resolve_weights(updates, [0.5, -0.1, 0.6])
 
 
-def test_build_defense_still_resolves_by_name():
-    assert isinstance(build_defense(DCfg(name="none")), NoDefense)
-
-
 # -- 1.1's acceptance test: a filter expressed as weights is bit-identical --------------
 
 
 @pytest.mark.parametrize("strategy", [FedITNaiveAggregation, ExactDeltaWAggregation])
 def test_filter_expressed_as_weights_reproduces_old_filtering_bit_identically(strategy):
-    """The pre-v3 server did ``aggregate(defense.apply(updates))`` on a FILTERED list.
+    """The pre-v3 server did aggregation over a selected client list on a FILTERED list.
 
     The new server aggregates the FULL list under q, with q_i = 0 for a rejected client
     and p renormalized over the survivors — which is exactly what the old path's
@@ -124,7 +99,7 @@ def test_filtered_head_aggregation_is_bit_identical_too():
         assert torch.equal(old[k], new[k])
 
 
-def test_no_defense_path_is_unchanged_from_the_pre_v3_default():
+def test_default_weights_match_explicit_fedavg_weights():
     """The benign arm must not move: q = p reproduces the old unweighted call exactly."""
     updates = _make_updates()
     for strategy in (FedITNaiveAggregation, ExactDeltaWAggregation):
@@ -255,20 +230,3 @@ def test_probe_weights_default_to_the_protocol_weights():
         ProbeContext(updates, aggregate, 0, weights=normalized_weights(updates))
     ).values
     assert default["layer0"]["singular_values"] == explicit["layer0"]["singular_values"]
-
-
-def test_defense_result_record_is_json_safe():
-    """The round log carries the per-client STATISTICS, which are E-B's data source."""
-    result = DefenseResult(
-        weights=np.array([0.5, 0.5]),
-        per_client_stats={0: {"deltaw_norm": 1.25}, 1: {"deltaw_norm": 0.75}},
-        verdicts={0: ACCEPT, 1: ACCEPT},
-    )
-    record = result.to_record()
-    assert record["weights"] == [0.5, 0.5]
-    assert record["per_client_stats"]["0"]["deltaw_norm"] == 1.25
-    assert record["verdicts"]["1"] == ACCEPT
-
-    import json
-
-    json.dumps(record)  # must not raise

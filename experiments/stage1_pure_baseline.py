@@ -22,11 +22,11 @@ from experiments.stage1_pruning_baselines import (
     restore_trainable,
     trainable_snapshot,
 )
-from experiments.wp1_common import sha256_file, source_config
+from experiments.checkpoint_common import sha256_file, source_config
 
 from fedlora_attacks.analysis.mask_data import Population, approved_populations
-from fedlora_attacks.analysis.pruning_baselines import clean_batches, clean_metrics
-from fedlora_attacks.analysis.pure_heads import (
+from fedlora_attacks.defenses.pruning_baselines import clean_batches, clean_metrics
+from fedlora_attacks.defenses.pure_heads import (
     BertHeadMasker,
     attention_norm_penalty,
     attention_variances,

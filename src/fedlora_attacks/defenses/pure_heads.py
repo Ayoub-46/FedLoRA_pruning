@@ -1,4 +1,4 @@
-"""BERT attention-head pruning hooks and clean [CLS] attention statistics."""
+"""PURE defense: BERT head pruning hooks and clean [CLS] attention statistics."""
 
 from __future__ import annotations
 

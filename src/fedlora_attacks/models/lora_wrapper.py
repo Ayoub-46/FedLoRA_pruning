@@ -7,8 +7,7 @@ probe). PEFT stores, for a Linear(in=m, out=n):
 Plan convention: A in R^{n x r}, B in R^{r x m}, dW = A @ B. We therefore fold the
 scaling into A:
     A = scaling * lora_B.weight   (n x r),   B = lora_A.weight   (r x m).
-Then A @ B == PEFT's delta exactly (verified in tests/test_lora_extract.py against
-``get_delta_weight``).
+Then A @ B matches the effective update returned by PEFT's ``get_delta_weight``.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ class ModelSpec:
     target_modules: tuple[str, ...] = ("query", "value")
     tokenizer_kind: str = "simple"  # 'simple' (hermetic) | 'hf'
     amp: str | None = None  # 'bf16' | 'fp16' | None — autocast only, weights stay fp32
-    task: str = "seq_cls"  # 'seq_cls' (BERT testbeds) | 'causal_lm' (Dolly / LLaMA)
+    task: str = "seq_cls"  # Text classification or one of the CLIP classification tasks.
     base_dtype: str = "fp32"
     """Dtype for the FROZEN base weights. 'bf16' halves the resident model (12 GB -> 6 GB
     at 3B) and is safe *for the base only*: those weights are never trained and never
@@ -53,13 +52,6 @@ class ModelSpec:
     invariant 6 says sigma_min lives. ``build_lora_model`` therefore forces every
     ``lora_`` parameter back to fp32 after attachment and ASSERTS it, rather than
     trusting peft's ``autocast_adapter_dtype`` default to stay the default.
-    """
-    max_prompt_tokens: int = 384
-    """Cap on the prompt half of a causal-LM example, so the response always survives.
-
-    Truncating the joined sequence from the right is the obvious thing and it is wrong:
-    a long Dolly `context` would consume the whole window and leave zero response tokens,
-    giving a batch with no supervised targets and an undefined loss.
     """
     image_size: int = 224
     """Side length the image processor produces, and the vision tower consumes.
@@ -77,21 +69,10 @@ class ModelSpec:
     too, which makes the frozen zero-shot head trainable through the tower that produced
     it. Set, the targets are compiled to a full-path regex and the result is asserted; see
     ``models/clip_head.vision_target_regex``. None keeps the historical suffix matching for
-    the single-tower spines (BERT, Qwen), where there is nothing to confine.
+    the single-tower text classifiers, where there is nothing to confine.
     """
     freeze_head: bool = False
-    """Freeze the classification head: never trained, never federated (ABLATION ONLY).
-
-    The head is the only trainable parameter outside the LoRA bundle, and under a
-    defence its weighting is a judgement call (see the server's ``_aggregate_heads``).
-    A reviewer will therefore ask whether an observed accuracy drop is head instability
-    rather than the attack. With this set, ``get_head_state`` returns nothing, the server
-    has no head to aggregate, and every accuracy change is attributable to the adapters —
-    which is what experiment/e_a_frozen_head answers.
-
-    Costs accuracy in absolute terms (the head stays at its random init and the adapters
-    must adapt the features to it), so it is an ablation arm, never the main setup.
-    """
+    """Keep classifier parameters frozen during local training and aggregation."""
 
 
 def _build_base_model(spec: ModelSpec, vocab_size: int, num_labels: int):
@@ -108,52 +89,19 @@ def _build_base_model(spec: ModelSpec, vocab_size: int, num_labels: int):
             num_labels=num_labels,
         )
         return BertForSequenceClassification(config)
-    if spec.kind in ("tiny_llama", "tiny_qwen"):
-        # Hermetic causal-LM path: the same module NAMES as the real spine
-        # (q_proj/v_proj) and grouped-query attention, so v_proj is NON-SQUARE exactly as
-        # it is at 3B. A square-only tiny model would let a shape bug through and surface
-        # it only on the cluster.
-        #
-        # Both families are offered because they differ in one way that touches this
-        # code: Qwen2 puts a BIAS on q_proj/v_proj and Llama does not. The bias stays
-        # frozen and outside the LoRA bundle either way, but "stays outside" is a claim
-        # worth testing on the architecture actually being run rather than inferred from
-        # the other one.
-        kwargs = dict(
-            vocab_size=vocab_size,
-            hidden_size=spec.hidden_size,
-            intermediate_size=spec.intermediate_size,
-            num_hidden_layers=spec.num_hidden_layers,
-            num_attention_heads=spec.num_attention_heads,
-            num_key_value_heads=max(1, spec.num_attention_heads // 2),
-            max_position_embeddings=spec.max_position_embeddings,
-        )
-        if spec.kind == "tiny_qwen":
-            from transformers import Qwen2Config, Qwen2ForCausalLM
-
-            return Qwen2ForCausalLM(Qwen2Config(**kwargs))
-        from transformers import LlamaConfig, LlamaForCausalLM
-
-        return LlamaForCausalLM(LlamaConfig(**kwargs))
     if spec.kind == "hf":
-        if spec.task == CAUSAL_LM:
-            from transformers import AutoModelForCausalLM
-
-            return AutoModelForCausalLM.from_pretrained(
-                spec.model_name, torch_dtype=_BASE_DTYPES[spec.base_dtype]
-            )
         from transformers import AutoModelForSequenceClassification
 
         return AutoModelForSequenceClassification.from_pretrained(
             spec.model_name, num_labels=num_labels
         )
-    raise KeyError(f"unknown model kind '{spec.kind}' (expected 'tiny_bert', 'tiny_llama' or 'hf')")
+    raise KeyError(f"unknown model kind '{spec.kind}' (expected 'tiny_bert' or 'hf')")
 
 
 def _build_clip(spec: ModelSpec, vocab_size: int):
     """The bare ``CLIPModel``: the real checkpoint, or a tiny random one for the tests.
 
-    ``tiny_clip`` mirrors ``tiny_qwen``'s role — the same MODULE NAMES as the real spine,
+    ``tiny_clip`` provides an offline model — the same MODULE NAMES as the real spine,
     including the collision between the two towers, so the vision-only scoping is exercised
     offline rather than discovered on the cluster. The layer count is what the scoping
     assertion counts against, so it is taken from the spec and both towers get it.
@@ -216,18 +164,14 @@ _AMP_DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "none": None, None
 _BASE_DTYPES = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
 
 SEQ_CLS = "seq_cls"
-CAUSAL_LM = "causal_lm"
 CLIP_ZEROSHOT_CLS = "clip_zeroshot_cls"
 CLIP_TRAINABLE_CLS = "clip_trainable_cls"
 #: PEFT's task_type string for each of ours. CLIP gets None: the trained object is a plain
 #: nn.Module wrapper (image tower + frozen head), not one of PEFT's task heads, and naming a
 #: task type would have PEFT add `modules_to_save` — a full-rank trainable tensor, which is
 #: precisely the second attack surface the frozen head exists to remove.
-_PEFT_TASK = {SEQ_CLS: "SEQ_CLS", CAUSAL_LM: "CAUSAL_LM",
+_PEFT_TASK = {SEQ_CLS: "SEQ_CLS",
               CLIP_ZEROSHOT_CLS: None, CLIP_TRAINABLE_CLS: None}
-
-#: Label id the HF loss ignores. Prompt tokens carry it, so only response tokens are scored.
-IGNORE_INDEX = -100
 
 
 class LoRAModel:
@@ -249,13 +193,11 @@ class LoRAModel:
         adapter_name: str = "default",
         max_length: int = 32,
         amp: str | None = None,
-        max_prompt_tokens: int = 384,
     ) -> None:
         self.model = peft_model
         self.tokenizer = tokenizer
         self.adapter_name = adapter_name
         self.max_length = max_length
-        self.max_prompt_tokens = min(max_prompt_tokens, max(1, max_length - 1))
         if amp not in _AMP_DTYPES:
             raise KeyError(f"unknown amp mode '{amp}' (expected 'bf16', 'fp16' or 'none')")
         self.amp_dtype = _AMP_DTYPES[amp]
@@ -280,21 +222,6 @@ class LoRAModel:
             out[name] = AdapterState(A, B)
         return out
 
-    def live_adapters(self) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-        """Per-layer (A, B) as LIVE tensors WITH grad — for differentiable penalties.
-
-        Same plan convention as ``get_adapters`` (A = scaling * lora_B, B = lora_A) but
-        NOT detached: these are views on the live nn.Parameters, so a loss computed from
-        them backprops into the LoRA weights. Used by X2's low-rank steering penalty; the
-        detached ``get_adapters`` remains the path for probing and aggregation.
-        """
-        out = {}
-        for name, module in self._lora_layers().items():
-            a_lora = module.lora_A[self.adapter_name].weight  # (r, m)
-            b_lora = module.lora_B[self.adapter_name].weight  # (n, r)
-            scaling = float(module.scaling[self.adapter_name])
-            out[name] = (scaling * b_lora, a_lora)  # (A live, B live)
-        return out
 
     def set_adapters(self, adapters: AdapterDict) -> None:
         """Write plan-convention (A, B) back into PEFT factors (unfold scaling)."""
@@ -317,13 +244,6 @@ class LoRAModel:
             if p.requires_grad and "lora_" not in name
         }
 
-    def live_head_state(self) -> dict[str, torch.Tensor]:
-        """Trainable non-LoRA parameters with gradients for local penalties."""
-        return {
-            name: p
-            for name, p in self.model.named_parameters()
-            if p.requires_grad and "lora_" not in name
-        }
 
     def set_head_state(self, state: dict[str, torch.Tensor]) -> None:
         params = dict(self.model.named_parameters())
@@ -380,107 +300,6 @@ class LoRAModel:
             raise ValueError(f"{logits.shape[0]} images vs {target.shape[0]} labels")
         return torch.nn.functional.cross_entropy(logits, target)
 
-    # -- causal LM ---------------------------------------------------------
-    def encode_causal(
-        self, prompts: list[str], responses: list[str], device: torch.device | str = "cpu"
-    ) -> dict[str, torch.Tensor]:
-        """(input_ids, attention_mask, labels) with PROMPT TOKENS MASKED to -100.
-
-        The prompt and the response are tokenized SEPARATELY and concatenated, rather
-        than joined as a string and split by character offset: for a BPE tokenizer the
-        boundary token can span the join, so a character-offset split silently mislabels
-        one token per example. Tokenizing the halves makes the boundary exact by
-        construction.
-
-        The prompt is capped at ``max_prompt_tokens`` so the response always has room —
-        see ModelSpec.max_prompt_tokens for why right-truncating the joined sequence is
-        the wrong shape here. Padding is on the RIGHT, and pad positions get both
-        ``attention_mask = 0`` and ``labels = -100``, so they contribute to neither the
-        attention nor the loss.
-        """
-        if len(prompts) != len(responses):
-            raise ValueError(f"{len(prompts)} prompts vs {len(responses)} responses")
-        tok = self.tokenizer
-        eos = tok.eos_token_id
-        rows_ids, rows_labels = [], []
-        room = max(1, self.max_length - 1)
-        for prompt, response in zip(prompts, responses, strict=True):
-            p_ids = tok(prompt, add_special_tokens=True)["input_ids"][: self.max_prompt_tokens]
-            budget = max(1, min(room, self.max_length) - len(p_ids))
-            r_ids = tok(response, add_special_tokens=False)["input_ids"][:budget]
-            if eos is not None and len(p_ids) + len(r_ids) < self.max_length:
-                r_ids = list(r_ids) + [eos]  # teach the model to stop
-            ids = list(p_ids) + list(r_ids)
-            rows_ids.append(ids)
-            rows_labels.append([IGNORE_INDEX] * len(p_ids) + list(r_ids))
-        width = max(len(r) for r in rows_ids)
-        pad = tok.pad_token_id if tok.pad_token_id is not None else (eos or 0)
-        input_ids, attention, labels = [], [], []
-        for ids, lab in zip(rows_ids, rows_labels, strict=True):
-            gap = width - len(ids)
-            input_ids.append(ids + [pad] * gap)
-            attention.append([1] * len(ids) + [0] * gap)
-            labels.append(lab + [IGNORE_INDEX] * gap)
-        return {
-            "input_ids": torch.tensor(input_ids, dtype=torch.long, device=device),
-            "attention_mask": torch.tensor(attention, dtype=torch.long, device=device),
-            "labels": torch.tensor(labels, dtype=torch.long, device=device),
-        }
-
-    def lm_loss(
-        self, prompts: list[str], responses: list[str], device: torch.device | str = "cpu"
-    ) -> torch.Tensor:
-        """Mean cross-entropy over RESPONSE tokens only. HF applies the causal shift."""
-        batch = self.encode_causal(prompts, responses, device)
-        device_type = torch.device(device).type
-        with torch.autocast(
-            device_type=device_type,
-            dtype=self.amp_dtype or torch.bfloat16,
-            enabled=self.amp_dtype is not None,
-        ):
-            return self.model(**batch).loss
-
-    @torch.no_grad()
-    def generate(
-        self,
-        prompts: list[str],
-        device: torch.device | str = "cpu",
-        max_new_tokens: int = 128,
-    ) -> list[str]:
-        """Greedy continuations, with only the NEW tokens decoded.
-
-        Batched decoder-only generation needs LEFT padding: with right padding the pads
-        sit between the prompt and the first generated token, and the model continues
-        from padding instead of from the instruction. The padding side is set for the
-        call and restored, so training (which needs right padding) is unaffected.
-        """
-        tok = self.tokenizer
-        previous = getattr(tok, "padding_side", "right")
-        tok.padding_side = "left"
-        try:
-            batch = tok(
-                prompts,
-                padding=True,
-                truncation=True,
-                max_length=self.max_prompt_tokens,
-                return_tensors="pt",
-            )
-            batch = {k: v.to(device) for k, v in batch.items()}
-            was_training = self.model.training
-            self.model.eval()
-            out = self.model.generate(
-                **batch,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-                pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,
-            )
-            if was_training:
-                self.model.train()
-            fresh = out[:, batch["input_ids"].shape[1] :]
-            return [tok.decode(row, skip_special_tokens=True).strip() for row in fresh]
-        finally:
-            tok.padding_side = previous
-
     def to(self, device) -> LoRAModel:
         self.model.to(device)
         return self
@@ -525,16 +344,13 @@ def build_lora_model(
     embedding of those names. Keyword-only and defaulted, so every existing call site is
     unchanged.
     """
+    if spec.task not in _PEFT_TASK:
+        raise ValueError(f"Unsupported classification model task: {spec.task!r}")
     vocab_size = getattr(tokenizer, "vocab_size", 0)
     if spec.task in (CLIP_ZEROSHOT_CLS, CLIP_TRAINABLE_CLS):
         base = _build_clip_classifier(spec, tokenizer, num_labels, class_names, vocab_size)
     else:
         base = _build_base_model(spec, vocab_size, num_labels)
-    if spec.task == CAUSAL_LM and getattr(tokenizer, "pad_token_id", None) is None:
-        # LLaMA ships without a pad token. Reusing EOS is the standard choice and is safe
-        # here because pad positions are masked out of BOTH attention and the loss, so a
-        # pad that happens to equal EOS is never scored.
-        tokenizer.pad_token = tokenizer.eos_token
     # A scope turns the leaf list into a full-path regex. Without it PEFT matches by leaf
     # SUFFIX, which on CLIP adapts both towers — see models/clip_head for why that quietly
     # un-freezes the classifier.
@@ -587,5 +403,4 @@ def build_lora_model(
         tokenizer,
         max_length=max_length,
         amp=spec.amp,
-        max_prompt_tokens=spec.max_prompt_tokens,
     )

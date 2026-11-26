@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from ..analysis.channel_masks import WHOLE, ChannelMasker
+from ..defenses.channel_masks import WHOLE, ChannelMasker
 from .base import ATTACKS
 from .dependence import (
     DependenceAttack,

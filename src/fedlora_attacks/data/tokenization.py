@@ -34,9 +34,7 @@ class SimpleTokenizer:
         self.unk_id = self.stoi["[UNK]"]
         self.cls_id = self.stoi["[CLS]"]
         self.sep_id = self.stoi["[SEP]"]
-        # Causal-LM surface, so the hermetic path exercises the SAME code as a real run
-        # rather than a parallel one. [SEP] doubles as EOS: the tests care that a stop
-        # token exists and is masked correctly, not which glyph it is.
+        # EOS/padding attributes also support tokenizing class prompts for tiny CLIP.
         self.eos_token_id = self.sep_id
         self.eos_token = "[SEP]"
         self.pad_token = "[PAD]"
@@ -76,8 +74,7 @@ class SimpleTokenizer:
             ids = ([self.cls_id] + body + [self.sep_id]) if add_special_tokens else body
             seqs.append(ids)
         if single:
-            # HF returns plain lists for a single string; `encode_causal` relies on that
-            # to slice prompt and response ids before they are padded into a batch.
+            # Match HuggingFace's plain-list convention for single-string input.
             return {"input_ids": seqs[0], "attention_mask": [1] * len(seqs[0])}
         maxlen = max(len(s) for s in seqs) if seqs else 2
         input_ids, attn = [], []

@@ -1,4 +1,4 @@
-"""Data: seeded Dirichlet non-IID partitioning + text / instruction / image loaders."""
+"""Data: seeded Dirichlet non-IID partitioning + text and image classification loaders."""
 
 from .banking77 import (
     BANKING77_CLASSES,
@@ -9,7 +9,6 @@ from .banking77 import (
     load_banking77,
 )
 from .base import (
-    CAUSAL_LM,
     IMAGE_CLS,
     SEQ_CLS,
     TASKS,
@@ -20,7 +19,6 @@ from .base import (
     build_federated_data,
     build_tokenizer,
 )
-from .dolly import CATEGORIES, DollyError, build_splits, format_prompt, load_dolly
 from .eurosat import EUROSAT_CLASSES, EuroSATError, PixelView, load_eurosat
 from .partition import Partition, dirichlet_partition
 from .tokenization import SimpleTokenizer
@@ -29,14 +27,8 @@ __all__ = [
     "TaskData",
     "TextClassificationData",
     "SEQ_CLS",
-    "CAUSAL_LM",
     "IMAGE_CLS",
     "TASKS",
-    "CATEGORIES",
-    "DollyError",
-    "build_splits",
-    "format_prompt",
-    "load_dolly",
     "EUROSAT_CLASSES",
     "EuroSATError",
     "PixelView",

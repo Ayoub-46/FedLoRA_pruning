@@ -84,6 +84,8 @@ def approved_populations(data, *, seed: int = 42) -> tuple[Population, Populatio
             raise ValueError("AG News population sizes differ from the approved protocol")
         return fitting, selection
     if data.modality == "image":
+        if data.info.get("heldout_split") != "validation":
+            raise ValueError("Pruning development requires validation images, not the test split")
         if data.test_images is None or len(data.test_labels) != 5400:
             raise ValueError("EuroSAT needs its 5,400-image validation split")
         labels = [int(x) for x in data.test_labels]

@@ -1,10 +1,4 @@
-"""Decorator-based registries.
-
-Extensibility spine: attacks, defenses, probes, and aggregation strategies all
-register themselves via ``@registry.register("name")`` and are selected by config
-name. Adding a component touches only its own module + a config — never the core
-loop (CLAUDE.md, "Extensibility conventions").
-"""
+"""Named registries for attacks, aggregation strategies, and optional probes."""
 
 from __future__ import annotations
 

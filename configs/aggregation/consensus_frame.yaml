@@ -10,7 +10,7 @@ name: consensus_frame
 # model rank for broadcast. Values above model.lora_r are intentionally rejected.
 server_rank: null
 
-# All rules operate after defense filtering/reweighting and shared-frame projection.
+# All rules operate after shared-frame projection using the aggregation weights.
 # Options: mean, median, trimmed_mean, geometric_median.
 coordinate_rule: mean
 trim_fraction: 0.1

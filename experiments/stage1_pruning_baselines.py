@@ -14,11 +14,11 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 from experiments.stage1_mask_pilot import score
-from experiments.wp1_common import build_diagnostic_model, sha256_file, source_config
+from experiments.checkpoint_common import build_diagnostic_model, sha256_file, source_config
 
-from fedlora_attacks.analysis.channel_masks import SETTINGS, ChannelMasker, Component
 from fedlora_attacks.analysis.mask_data import Population, approved_populations
-from fedlora_attacks.analysis.pruning_baselines import (
+from fedlora_attacks.defenses.channel_masks import SETTINGS, ChannelMasker, Component
+from fedlora_attacks.defenses.pruning_baselines import (
     anp_ranking,
     clean_batches,
     clean_logits,
@@ -110,13 +110,13 @@ def develop(checkpoint: Path, method: str, setting: str, output_dir: Path,
             fine_tune_epochs: int, fine_tune_lr: float) -> Path:
     if method not in ("fp", "anp", "ims") or setting not in SETTINGS:
         raise ValueError("unknown method or gate setting")
-    if method == "ims" and "eurosat" not in str(checkpoint):
+    cfg = source_config(checkpoint)
+    if method == "ims" and str(cfg.data.name) != "eurosat":
         raise ValueError("IMS baseline is scheduled only for EuroSAT")
     path = output_dir / "development.json"
     if path.exists():
         raise FileExistsError(path)
     model, data, attack = reconstruct(checkpoint, device)
-    cfg = source_config(checkpoint)
     fit, selection = approved_populations(data)
     baseline_clean = clean_metrics(model, selection, device)
     output_dir.mkdir(parents=True, exist_ok=True)

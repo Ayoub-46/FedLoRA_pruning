@@ -16,7 +16,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ..analysis.channel_masks import ADAPTER, ADAPTER_HEAD, HEAD, WHOLE, ChannelMasker, Component
+from ..defenses.channel_masks import ADAPTER, ADAPTER_HEAD, HEAD, WHOLE, ChannelMasker, Component
 from .base import ATTACKS
 from .image_patch_backdoor import ImagePatchBackdoorAttack, ImagePatchConfig
 from .x4_backdoor import X4BackdoorAttack, X4Config

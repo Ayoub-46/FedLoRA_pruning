@@ -1,26 +1,4 @@
-"""Probe interface + registry (CLAUDE.md invariant 1, "Extensibility conventions").
-
-Probes are pure functions of one round's data. Each declares one of THREE categories,
-and the category determines which test the probe owes:
-
-* ``invariant``     — a function of dW; unchanged under (A,B) -> (A inv(T), T B) for
-  every T in GL(r). Owes tests/test_gauge_invariance.py (both det signs) and
-  tests/test_insitu_gauge_invariance.py on real trained factors.
-* ``equivariant``   — deliberately not invariant, with a defined transformation law.
-  The det-sign obstruction (w_1). Owes a DETECTION test: it must flag a known
-  orientation reversal and not flag an orientation-preserving map. Never write a test
-  forcing it to be invariant.
-* ``gauge_variant`` — not a function of dW at all. Reportable ONLY as drift along a
-  gauge orbit, never as a property of an update, a client or a round. Owes a VARIANCE
-  test: it must move under a gauge for which theory says it moves, and not move under
-  one for which theory says it does not. Needed by E-G (||A_bar||_F) and E-I (the
-  magnitude-sensitive frame estimator), where the movement IS the finding.
-
-Two categories were not enough: E-G and E-I measure quantities that are legitimately
-gauge-variant, and folding them into ``invariant=False`` alongside the det-sign probe
-would have conflated "has a transformation law we exploit" with "is not a property of
-the update at all".
-"""
+"""Interfaces for optional per-round geometry diagnostics."""
 
 from __future__ import annotations
 
@@ -118,6 +96,10 @@ PROBES: Registry[type[Probe]] = Registry("probe")
 
 
 def build_probes(names: list[str]) -> list[Probe]:
+    if names:
+        from importlib import import_module
+
+        import_module(".probes", __package__)
     return [PROBES.get(n)() for n in names]
 
 

@@ -86,7 +86,7 @@ class WeightedMeanCoordinates:
 
 
 class CoordinateMedian:
-    """Weighted coordinate-wise median, rescaled by the defense's surviving mass."""
+    """Weighted coordinate-wise median, rescaled by the total aggregation weight."""
 
     name = "median"
 
@@ -128,7 +128,7 @@ class TrimmedMeanCoordinates:
         sorted_w = torch.gather(expanded_w, 0, order)
 
         # Remove exactly `trim_fraction` of the total weight at each end. Fractional
-        # boundary weights make the result meaningful for unequal FedAvg/defense weights.
+        # boundary weights make the result meaningful for unequal aggregation weights.
         trim = self.trim_fraction * mass
         before = sorted_w.cumsum(0) - sorted_w
         after = torch.flip(torch.flip(sorted_w, (0,)).cumsum(0), (0,)) - sorted_w
@@ -329,7 +329,7 @@ class ConsensusFrameAggregation:
             next_global[layer] = _pad_rank(state, model_rank)
 
             # Orthogonal projection contracts Frobenius norm. This retained-norm
-            # diagnostic separates defense/aggregation effects from a tight rank budget.
+            # diagnostic separates aggregation effects from a tight rank budget.
             from ...probes.geometry import deltaw_frobenius_norm
             from ..types import stacked_factors
 

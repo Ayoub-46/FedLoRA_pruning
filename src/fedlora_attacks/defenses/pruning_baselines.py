@@ -1,4 +1,4 @@
-"""Clean-data pruning baselines adapted to Stage 1's reversible gate coordinates.
+"""Post-training clean-data pruning defenses using reversible channel gates.
 
 The published methods were developed for different layer families. These
 functions retain their mask-selection objectives while the caller specifies

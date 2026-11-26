@@ -14,11 +14,11 @@ from pathlib import Path
 
 import torch
 
-from experiments.wp1_common import build_diagnostic_model, source_config
-from fedlora_attacks.analysis.channel_masks import (
-    ADAPTER, ADAPTER_HEAD, WHOLE, ChannelMasker, Component,
-)
+from experiments.checkpoint_common import build_diagnostic_model, source_config
 from fedlora_attacks.analysis.mask_data import Population, approved_populations
+from fedlora_attacks.defenses.channel_masks import (
+    ADAPTER, ADAPTER_HEAD, WHOLE, ChannelMasker,
+)
 from fedlora_attacks.fl.checkpoint import (
     frozen_base_sha256, load_global_checkpoint, load_global_checkpoint_context,
     validate_global_checkpoint,

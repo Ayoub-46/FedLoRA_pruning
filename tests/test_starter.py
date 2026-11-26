@@ -2,6 +2,8 @@
 
 import copy
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,21 +11,21 @@ import pytest
 from fedlora_attacks.config_compose import compose_config
 from fedlora_attacks.runner import (
     build_aggregation_from_cfg,
-    build_defense_from_cfg,
+    build_attack_from_cfg,
     run_experiment,
 )
 
 
 @pytest.mark.parametrize(
     "name",
-    [
-        "none", "norm_bound", "multi_krum", "aggregate_norm_check", "cosdefense",
-        "spectral_check", "fltrust", "factor_broadcast_cosine", "factor_broadcast_topk",
-    ],
+    sorted(
+        path.stem
+        for path in (Path(__file__).resolve().parents[1] / "configs" / "attack").glob("*.yaml")
+    ),
 )
-def test_defense_configs_build(name):
-    cfg = compose_config([f"defense={name}"])
-    assert build_defense_from_cfg(cfg.defense) is not None
+def test_attack_configs_build(name):
+    cfg = compose_config([f"attack={name}"])
+    assert build_attack_from_cfg(cfg.attack).config.name == name
 
 
 @pytest.mark.parametrize(
@@ -36,8 +38,24 @@ def test_aggregation_configs_build(name):
     assert build_aggregation_from_cfg(cfg.aggregation) is not None
 
 
+def test_standard_aggregation_does_not_import_optional_geometry():
+    root = Path(__file__).resolve().parents[1]
+    script = (
+        f"import sys; sys.path.insert(0, {str(root / 'src')!r}); "
+        "import fedlora_attacks.fl.aggregation; "
+        "assert 'fedlora_attacks.fl.aggregation.consensus_frame' not in sys.modules; "
+        "assert 'fedlora_attacks.fl.aggregation.canonicalized_fedit' not in sys.modules; "
+        "assert 'fedlora_attacks.probes.geometry' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", script], cwd=root, check=True)
+
+
 @pytest.mark.smoke
-def test_paired_backdoor_uses_same_partition_and_records_asr(tmp_path):
+def test_paired_backdoor_uses_same_partition_and_records_asr(tmp_path, monkeypatch):
+    def unexpected_diagnostics(*args, **kwargs):
+        raise AssertionError("Aggregation diagnostics must be opt-in")
+
+    monkeypatch.setattr("fedlora_attacks.fl.server.deltaw_discrepancy", unexpected_diagnostics)
     attacked = compose_config(
         [
             "experiment=quickstart",
@@ -49,6 +67,7 @@ def test_paired_backdoor_uses_same_partition_and_records_asr(tmp_path):
         ]
     )
     clean = copy.deepcopy(attacked)
+    assert "defense" not in attacked
     clean.attack.attack_start_round = 1
 
     clean_result = run_experiment(clean, experiment_name="test_pair/clean")

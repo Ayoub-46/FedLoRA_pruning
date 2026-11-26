@@ -3,18 +3,17 @@
 In-process simulation: clients share ONE ``LoRAModel`` (memory-cheap); each client
 resets it to the broadcast global adapters before training, so sequential reuse is
 safe. The client is where the data-space (poison) and update-space (transform) attack
-hooks fire; the objective-space hook (loss_penalty) fires inside the training loop.
+hooks fire; pruning-aware batch objectives run inside the training loop.
 """
 
 from __future__ import annotations
 
-import copy
 from dataclasses import dataclass
 
 import numpy as np
 import torch
 
-from ..attacks.base import Attack, AttackContext, CleanUpdateReference
+from ..attacks.base import Attack, AttackContext
 from ..models.lora_wrapper import LoRAModel
 from .types import AdapterDict, ClientUpdate
 
@@ -46,7 +45,6 @@ class LoRAClient:
         labels: list[int],
         attack: Attack,
         cfg: ClientConfig,
-        responses: list[str] | None = None,
         images=None,
     ) -> None:
         self.client_id = client_id
@@ -55,30 +53,13 @@ class LoRAClient:
         self.attack = attack
         self.cfg = cfg
         self.last_train_loss: float = float("nan")
-        self.responses = responses
-        """Generation targets for instruction tuning; ``None`` for classification.
-
-        Their presence is the ONLY thing that selects the causal-LM loss — one
-        discriminator, carried by the data itself, so there is no task flag that could
-        disagree with what the client actually holds. For a causal-LM client ``texts``
-        are prompts and ``labels`` are Dolly categories (used for the partition and the
-        skew index, never as a training target).
-        """
         self.images = images
         """This client's image shard (a ``data.eurosat.PixelView``); ``None`` for text.
 
-        Same discriminator convention as ``responses``: its presence — not a task flag —
-        selects the image loss, so nothing can disagree with what the client actually holds.
+        Its presence selects the image classification loss.
         For an image client ``texts`` is EMPTY and ``labels`` are the class targets.
         """
-        if responses is not None and len(responses) != len(texts):
-            raise ValueError(
-                f"client {client_id}: {len(texts)} prompts vs {len(responses)} responses; "
-                "the partition indexed them inconsistently"
-            )
         if images is not None:
-            if responses is not None:
-                raise ValueError(f"client {client_id}: cannot hold both images and responses")
             if len(images) != len(labels):
                 raise ValueError(
                     f"client {client_id}: {len(images)} images vs {len(labels)} labels; "
@@ -107,8 +88,7 @@ class LoRAClient:
             # against a future one being wired here without its image path.
             raise NotImplementedError(
                 f"attack {type(self.attack).__name__} declares the poison_dataset hook, "
-                "which has no image implementation. Update-space attacks (x1/x5/x6) leave "
-                "the dataset identity and are unaffected."
+                "which has no image implementation."
             )
         images = self.images
         if images is not None:
@@ -125,47 +105,6 @@ class LoRAClient:
                 self.texts, self.labels, self.client_id, round_idx, rng
             )
             poisoned_examples = None
-        reference = None
-        if self.attack.needs_clean_reference(self.client_id, round_idx):
-            if self.responses is not None:
-                raise NotImplementedError(
-                    "clean-shadow mimicry currently supports classification tasks"
-                )
-            shadow_rng = copy.deepcopy(rng)
-            training_device = torch.device(device)
-            cuda_devices = (
-                [
-                    training_device.index
-                    if training_device.index is not None
-                    else torch.cuda.current_device()
-                ]
-                if training_device.type == "cuda"
-                else []
-            )
-            try:
-                # The shadow consumes its own NumPy stream. fork_rng restores dropout
-                # randomness so the poisoned pass starts from the same RNG state.
-                with torch.random.fork_rng(devices=cuda_devices):
-                    if self.images is None:
-                        self._train(
-                            model, self.texts, self.labels, round_idx, device,
-                            shadow_rng, apply_attack_penalty=False,
-                        )
-                    else:
-                        self._train(
-                            model, self.texts, self.labels, round_idx, device,
-                            shadow_rng, apply_attack_penalty=False, images=self.images,
-                        )
-                    reference = CleanUpdateReference(
-                        broadcast_adapters=global_adapters,
-                        clean_adapters=model.get_adapters(),
-                        broadcast_head=global_head,
-                        clean_head=(model.get_head_state() if global_head is not None else None),
-                    )
-            finally:
-                model.set_adapters(global_adapters)
-                if global_head is not None:
-                    model.set_head_state(global_head)
         batch_context = (
             {"clean_inputs": self.images if images is not None else self.texts,
              "clean_labels": self.labels}
@@ -176,11 +115,11 @@ class LoRAClient:
         )
         if images is None:
             self._train(model, texts, labels, round_idx, device, rng,
-                        reference=reference, **batch_context)
+                        **batch_context)
         else:
             self._train(
                 model, texts, labels, round_idx, device, rng,
-                reference=reference, images=images, **batch_context,
+                images=images, **batch_context,
             )
         update = ClientUpdate(
             client_id=self.client_id,
@@ -194,17 +133,11 @@ class LoRAClient:
         )
         if poisoned_examples is not None:
             update.metadata["poisoned_examples"] = poisoned_examples
-        if reference is not None:
-            update.metadata.update(self.attack.reference_diagnostics(update, reference))
         if ("batch_penalty" in self.attack.HOOKS
                 or "paired_batch_loss" in self.attack.HOOKS
                 or "projected_batch" in self.attack.HOOKS):
             update.metadata.update(self.attack.batch_diagnostics(self.client_id, round_idx))
-        # Update-space attack hook (Channel A / B). The context carries the BROADCAST
-        # global — legal under the v3 threat model (§1.2) and what a gauge attacker uses
-        # to estimate the other clients' factors — and nothing else. Benign clients'
-        # data and current-round updates are not reachable from here; see
-        # attacks/base.AttackContext and tests/test_attack_contract.py.
+        # Update projection sees the broadcast models and this client's state.
         ctx = AttackContext(
             round_idx=round_idx,
             client_id=self.client_id,
@@ -243,8 +176,6 @@ class LoRAClient:
         round_idx,
         device,
         rng,
-        reference: CleanUpdateReference | None = None,
-        apply_attack_penalty: bool = True,
         images=None,
         clean_inputs=None,
         clean_labels=None,
@@ -268,23 +199,12 @@ class LoRAClient:
         params = [p for p in model.model.parameters() if p.requires_grad]
         optimizer = torch.optim.AdamW(params, lr=self.cfg.lr, weight_decay=self.cfg.weight_decay)
         loss_fn = torch.nn.CrossEntropyLoss()
-        causal = self.responses is not None
-        if causal and len(texts) != len(self.responses):
-            # A data-space attack reordered or resized the prompts, so prompt i and
-            # response i are no longer the same example. Silently training on mismatched
-            # pairs would look like a working run and poison every number in it.
-            raise ValueError(
-                f"client {self.client_id}: poison_dataset returned {len(texts)} prompts "
-                f"for {len(self.responses)} responses. Data-space hooks are not supported "
-                "on the causal-LM path; the update-space attacks (x1/x5/x6) leave the "
-                "dataset identity and are unaffected."
-            )
         seen, total = 0, 0.0
         for bidx in self._batches(n_local, rng):
             optimizer.zero_grad()
-            if (apply_attack_penalty and "paired_batch_loss" in self.attack.HOOKS
+            if ("paired_batch_loss" in self.attack.HOOKS
                     and self.attack.is_active(self.client_id, round_idx)):
-                if clean_inputs is None or clean_labels is None or causal:
+                if clean_inputs is None or clean_labels is None:
                     raise ValueError("paired batch loss requires clean classification data")
                 loss = self.attack.paired_batch_loss(
                     model, self.client_id, round_idx, clean_inputs, clean_labels,
@@ -295,9 +215,9 @@ class LoRAClient:
                 total += float(loss.detach())
                 seen += 1
                 continue
-            if (apply_attack_penalty and "projected_batch" in self.attack.HOOKS
+            if ("projected_batch" in self.attack.HOOKS
                     and self.attack.is_active(self.client_id, round_idx)):
-                if clean_inputs is None or clean_labels is None or causal:
+                if clean_inputs is None or clean_labels is None:
                     raise ValueError("projected batch requires paired clean classification data")
                 clean_loss, backdoor_loss, projection, backdoor_weight = (
                     self.attack.projected_batch(
@@ -335,27 +255,18 @@ class LoRAClient:
                     [int(labels[int(i)]) for i in bidx],
                     device,
                 )
-            elif causal:
-                b_texts = [texts[int(i)] for i in bidx]
-                # `labels` here are Dolly categories and are NOT a training target; the
-                # supervised signal is the response, masked to response tokens only.
-                loss = model.lm_loss(b_texts, [self.responses[int(i)] for i in bidx], device)
             else:
                 b_texts = [texts[int(i)] for i in bidx]
                 b_labels = torch.tensor([labels[int(i)] for i in bidx], device=device)
                 loss = loss_fn(model.logits(b_texts, device), b_labels)
-            if apply_attack_penalty:
-                penalty = self.attack.loss_penalty(model, self.client_id, round_idx, reference)
-                if isinstance(penalty, torch.Tensor) or penalty:
-                    loss = loss + penalty
-                if ("batch_penalty" in self.attack.HOOKS
-                        and self.attack.is_active(self.client_id, round_idx)):
-                    batch_penalty = self.attack.batch_penalty(
-                        model, self.client_id, round_idx, clean_inputs, clean_labels,
-                        bidx, device,
-                    )
-                    if isinstance(batch_penalty, torch.Tensor) or batch_penalty:
-                        loss = loss + batch_penalty
+            if ("batch_penalty" in self.attack.HOOKS
+                    and self.attack.is_active(self.client_id, round_idx)):
+                batch_penalty = self.attack.batch_penalty(
+                    model, self.client_id, round_idx, clean_inputs, clean_labels,
+                    bidx, device,
+                )
+                if isinstance(batch_penalty, torch.Tensor) or batch_penalty:
+                    loss = loss + batch_penalty
             loss.backward()
             optimizer.step()
             total += float(loss.detach())

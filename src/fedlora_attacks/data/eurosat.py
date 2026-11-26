@@ -309,7 +309,7 @@ class EuroSATSplits:
 
 
 def subsample_order(n: int, limit: int | None, seed: int) -> np.ndarray:
-    """A seeded permutation, optionally truncated. Same contract as ``spider.build_splits``.
+    """A seeded permutation, optionally truncated to the requested split size.
 
     ``seed`` here is the SUBSAMPLE seed, not the run seed: it decides WHICH examples the
     subset contains, so every cell of a sweep trains on the identical subsample while the

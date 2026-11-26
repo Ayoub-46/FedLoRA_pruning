@@ -17,7 +17,7 @@ def main() -> None:
         "--experiment", default="quickstart",
         help="Experiment preset (quickstart, vision_smoke, or eurosat_backdoor)",
     )
-    parser.add_argument("overrides", nargs="*", help="Hydra overrides, e.g. defense=norm_bound")
+    parser.add_argument("overrides", nargs="*", help="Hydra overrides, e.g. fl.num_rounds=2")
     args = parser.parse_args()
 
     attacked = compose_config([f"experiment={args.experiment}", *args.overrides])
@@ -38,7 +38,6 @@ def main() -> None:
     comparison = {
         "seed": int(attacked.seed),
         "dataset": str(attacked.data.name),
-        "defense": str(attacked.defense.name),
         "aggregation": str(attacked.aggregation.name),
         "partition_equal": True,
         "clean_accuracy": clean_result.final_accuracy,

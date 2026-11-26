@@ -7,10 +7,8 @@ from .dependence import (
     ImageDependenceAttack,
     ImageDependenceConfig,
 )
-from .image_mimicry_backdoor import ImageMimicryBackdoorAttack, ImageMimicryConfig
 from .image_neurotoxin import ImageNeurotoxinAttack, ImageNeurotoxinConfig
 from .image_patch_backdoor import ImagePatchBackdoorAttack, ImagePatchConfig
-from .mimicry_backdoor import MimicryBackdoorAttack, MimicryConfig
 from .neurotoxin import NeurotoxinAttack, NeurotoxinConfig
 from .saliency_necessity import (
     ImageSaliencyNecessityAttack,
@@ -50,14 +48,10 @@ __all__ = [
     "X4Config",
     "NeurotoxinAttack",
     "NeurotoxinConfig",
-    "MimicryBackdoorAttack",
-    "MimicryConfig",
     "ImagePatchBackdoorAttack",
     "ImagePatchConfig",
     "ImageNeurotoxinAttack",
     "ImageNeurotoxinConfig",
-    "ImageMimicryBackdoorAttack",
-    "ImageMimicryConfig",
     "SharedNecessityAttack",
     "SharedNecessityConfig",
     "ImageSharedNecessityAttack",

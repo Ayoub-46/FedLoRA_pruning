@@ -1,8 +1,4 @@
-"""ANP and Fine-Pruning adapted to the encoder-block coordinates used by IMS.
-
-Author-source snapshots and unavoidable CLIP adaptations are documented in
-outputs/pruning/defense_compare/eurosat_seed42/protocol.md.
-"""
+"""ANP and Fine-Pruning adapted to CLIP encoder-block output channels."""
 
 from __future__ import annotations
 

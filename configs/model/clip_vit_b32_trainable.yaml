@@ -1,4 +1,4 @@
-# Separate WP1 vision protocol: rank 8 and federated trainable classifier head.
+# Vision protocol with a trainable head: rank 8 and federated trainable classifier head.
 # The head starts from the same CLIP prompt embeddings as the frozen-head arm.
 kind: hf
 model_name: openai/clip-vit-base-patch32

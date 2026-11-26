@@ -1,10 +1,10 @@
 # @package _global_
 defaults:
   - override /data: eurosat
-  - override /model: clip_vit_b32_wp1
+  - override /model: clip_vit_b32_trainable
   - override /attack: image_patch_backdoor
 
-experiment_name: eurosat_wp1
+experiment_name: eurosat_pruning
 device: auto
 evaluation_split: validation
 data:

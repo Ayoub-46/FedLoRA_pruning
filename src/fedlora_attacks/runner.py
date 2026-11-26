@@ -1,4 +1,4 @@
-"""Compose a run from task, model, FL, attack, defense, and aggregation configs."""
+"""Compose a run from data, model, FL, attack, and aggregation configs."""
 
 from __future__ import annotations
 
@@ -11,10 +11,8 @@ from omegaconf import DictConfig, OmegaConf
 
 from .attacks.base import Attack, AttackConfig, build_attack
 from .attacks.dependence import DependenceConfig, ImageDependenceConfig
-from .attacks.image_mimicry_backdoor import ImageMimicryConfig
 from .attacks.image_neurotoxin import ImageNeurotoxinConfig
 from .attacks.image_patch_backdoor import ImagePatchConfig
-from .attacks.mimicry_backdoor import MimicryConfig
 from .attacks.neurotoxin import NeurotoxinConfig
 from .attacks.saliency_necessity import (
     ImageSaliencyNecessityConfig,
@@ -27,15 +25,6 @@ from .attacks.shared_necessity import (
 from .attacks.subset_dependence import ImageSubsetDependenceConfig, SubsetDependenceConfig
 from .attacks.x4_backdoor import X4Config
 from .data.base import build_federated_data, build_tokenizer
-from .defenses.aggregate_norm_check import AggregateNormCheckConfig
-from .defenses.base import Defense, DefenseConfig, build_defense
-from .defenses.cosdefense import CosDefenseConfig
-from .defenses.factor_broadcast_cosine import FactorBroadcastCosineConfig
-from .defenses.factor_broadcast_topk import FactorBroadcastTopKConfig
-from .defenses.fltrust import FLTrustConfig, reserve_trusted_root
-from .defenses.multi_krum import MultiKrumConfig
-from .defenses.norm_bound import NormBoundConfig
-from .defenses.spectral_check import SpectralCheckConfig
 from .fl.aggregation.base import Aggregation, build_aggregation
 from .fl.checkpoint import (
     frozen_base_sha256,
@@ -117,13 +106,12 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
     if a.name == "none":
         cfg: AttackConfig = AttackConfig(**common)
     elif a.name in (
-        "x4_backdoor", "neurotoxin", "mimicry_backdoor", "shared_necessity_backdoor",
+        "x4_backdoor", "neurotoxin", "shared_necessity_backdoor",
         "saliency_necessity_backdoor", "dependence_backdoor", "subset_dependence_backdoor",
     ):
         config_type = {
             "x4_backdoor": X4Config,
             "neurotoxin": NeurotoxinConfig,
-            "mimicry_backdoor": MimicryConfig,
             "shared_necessity_backdoor": SharedNecessityConfig,
             "saliency_necessity_backdoor": SaliencyNecessityConfig,
             "dependence_backdoor": DependenceConfig,
@@ -132,20 +120,6 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
         neurotoxin_options = (
             {"mask_fraction": float(a.get("mask_fraction", 0.1))} if a.name == "neurotoxin" else {}
         )
-        mimicry_options = (
-            {
-                "reference_weight": float(a.get("reference_weight", 0.25)),
-                "norm_weight": float(a.get("norm_weight", 1.0)),
-                "angle_weight": float(a.get("angle_weight", 1.0)),
-                "head_weight": float(a.get("head_weight", 0.25)),
-                "max_reference_distance": float(a.get("max_reference_distance", 0.8)),
-                "norm_tolerance": float(a.get("norm_tolerance", 0.2)),
-                "max_angular_distance": float(a.get("max_angular_distance", 0.25)),
-                "max_head_reference_distance": float(a.get("max_head_reference_distance", 0.8)),
-            }
-            if a.name == "mimicry_backdoor"
-            else {}
-        )
         cfg = config_type(
             **common,
             trigger=a.trigger,
@@ -153,7 +127,6 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
             poison_fraction=a.poison_fraction,
             poison_mode=str(a.get("poison_mode", "append")),
             **neurotoxin_options,
-            **mimicry_options,
             **shared_options,
             **dependence_options,
             **subset_options,
@@ -168,7 +141,7 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
             } if a.name == "saliency_necessity_backdoor" else {}),
         )
     elif a.name in (
-        "image_patch_backdoor", "image_neurotoxin", "image_mimicry_backdoor",
+        "image_patch_backdoor", "image_neurotoxin",
         "image_shared_necessity_backdoor", "image_saliency_necessity_backdoor",
         "image_dependence_backdoor",
         "image_subset_dependence_backdoor",
@@ -176,7 +149,6 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
         config_type = {
             "image_patch_backdoor": ImagePatchConfig,
             "image_neurotoxin": ImageNeurotoxinConfig,
-            "image_mimicry_backdoor": ImageMimicryConfig,
             "image_shared_necessity_backdoor": ImageSharedNecessityConfig,
             "image_saliency_necessity_backdoor": ImageSaliencyNecessityConfig,
             "image_dependence_backdoor": ImageDependenceConfig,
@@ -185,19 +157,6 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
         variant_options = {}
         if a.name == "image_neurotoxin":
             variant_options["mask_fraction"] = float(a.get("mask_fraction", 0.1))
-        elif a.name == "image_mimicry_backdoor":
-            variant_options = {
-                "reference_weight": float(a.get("reference_weight", 0.25)),
-                "norm_weight": float(a.get("norm_weight", 1.0)),
-                "angle_weight": float(a.get("angle_weight", 1.0)),
-                "head_weight": float(a.get("head_weight", 0.25)),
-                "max_reference_distance": float(a.get("max_reference_distance", 0.8)),
-                "norm_tolerance": float(a.get("norm_tolerance", 0.2)),
-                "max_angular_distance": float(a.get("max_angular_distance", 0.25)),
-                "max_head_reference_distance": float(
-                    a.get("max_head_reference_distance", 0.8)
-                ),
-            }
         elif a.name == "image_saliency_necessity_backdoor":
             variant_options = {
                 "backdoor_weight": float(a.get("backdoor_weight", 1.0)),
@@ -223,85 +182,6 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
     else:
         raise KeyError(f"unknown attack '{a.name}'")
     return build_attack(cfg)
-
-
-def build_defense_from_cfg(d: DictConfig) -> Defense:
-    if d.name == "none":
-        return build_defense(DefenseConfig(name="none"))
-    if d.name == "norm_bound":
-        return build_defense(
-            NormBoundConfig(
-                threshold_mode=d.get("threshold_mode", "median"),
-                gamma=float(d.get("gamma", 1.5)),
-                max_delta_norm=float(d.get("max_delta_norm", 1.0)),
-                per_layer=bool(d.get("per_layer", False)),
-            )
-        )
-    if d.name == "multi_krum":
-        return build_defense(
-            MultiKrumConfig(
-                num_selected=int(d.get("num_selected", 3)),
-                num_byzantine=int(d.get("num_byzantine", 1)),
-            )
-        )
-    if d.name == "aggregate_norm_check":
-        return build_defense(
-            AggregateNormCheckConfig(
-                tolerance=float(d.get("tolerance", 2.0)),
-                tolerance_low=float(d.get("tolerance_low", 2.0)),
-                baseline_momentum=float(d.get("baseline_momentum", 0.9)),
-                baseline_half_life=(
-                    None if d.get("baseline_half_life") is None else float(d.baseline_half_life)
-                ),
-                direction=d.get("direction", "inflation"),
-                action=d.get("action", "monitor"),
-                warmup_rounds=int(d.get("warmup_rounds", 1)),
-            )
-        )
-    if d.name == "cosdefense":
-        return build_defense(
-            CosDefenseConfig(
-                threshold_mode=d.get("threshold_mode", "median"),
-                min_cosine=float(d.get("min_cosine", 0.0)),
-                gamma=float(d.get("gamma", 1.5)),
-                action=d.get("action", "reject"),
-            )
-        )
-    if d.name == "spectral_check":
-        return build_defense(
-            SpectralCheckConfig(
-                statistic=d.get("statistic", "nuclear_ratio"),
-                z_threshold=float(d.get("z_threshold", 3.0)),
-                direction=d.get("direction", "two_sided"),
-                per_layer=bool(d.get("per_layer", False)),
-            )
-        )
-    if d.name == "fltrust":
-        return build_defense(
-            FLTrustConfig(
-                root_size=int(d.get("root_size", 100)),
-                root_seed=int(d.get("root_seed", 0)),
-                root_sampling=d.get("root_sampling", "stratified"),
-                client_weighting=d.get("client_weighting", "paper_uniform"),
-            )
-        )
-    if d.name == "factor_broadcast_cosine":
-        return build_defense(
-            FactorBroadcastCosineConfig(
-                threshold=float(d.get("threshold", 2.0)),
-                action=str(d.get("action", "reject")),
-            )
-        )
-    if d.name == "factor_broadcast_topk":
-        return build_defense(
-            FactorBroadcastTopKConfig(
-                score_mode=str(d.get("score_mode", "cosine")),
-                num_reject=int(d.get("num_reject", 2)),
-                euclidean_epsilon=float(d.get("euclidean_epsilon", 1e-12)),
-                tie_break_seed=int(d.get("tie_break_seed", 0)),
-            )
-        )
-    raise KeyError(f"unknown defense '{d.name}'")
 
 
 def build_aggregation_from_cfg(a: DictConfig) -> Aggregation:
@@ -336,19 +216,9 @@ def _model_spec(m: DictConfig, tokenizer_kind: str) -> ModelSpec:
         freeze_head=bool(m.get("freeze_head", False)),
         task=m.get("task", "seq_cls"),
         base_dtype=m.get("base_dtype", "fp32"),
-        max_prompt_tokens=int(m.get("max_prompt_tokens", 384)),
         image_size=int(m.get("image_size", 224)),
         lora_target_scope=m.get("lora_target_scope", None),
     )
-
-
-def _spider_db_root(cfg: DictConfig) -> str | None:
-    """The Spider database root, or None for a task that executes nothing."""
-    if cfg.data.get("name", "") != "spider":
-        return None
-    from .data.spider import default_db_root
-
-    return str(default_db_root())
 
 
 def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
@@ -381,11 +251,6 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
         num_labels=cfg.data.get("num_labels", 2),
         # Fixed across the whole sweep so every cell trains on the same examples.
         subsample_seed=cfg.data.get("subsample_seed", None),
-        # Spider budgets its schema against THIS number, in the loader, before any
-        # tokenizer exists. Threaded through so a federated run builds the IDENTICAL
-        # prompts a centralized one does — the two are compared, and a differing budget
-        # would change the truncation rate and therefore what is being compared, silently.
-        max_prompt_tokens=int(cfg.model.get("max_prompt_tokens", 384)),
         # Read with a default rather than added to configs/fl/default.yaml: putting it in
         # the shared defaults would change the resolved config of EVERY experiment and so
         # every config hash, orphaning every completed run on disk.
@@ -420,7 +285,7 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
                 f"[0, {fed.data.num_labels})"
             )
     if cfg.attack.name in (
-        "image_patch_backdoor", "image_neurotoxin", "image_mimicry_backdoor",
+        "image_patch_backdoor", "image_neurotoxin",
         "image_shared_necessity_backdoor", "image_saliency_necessity_backdoor",
     ):
         if fed.data.modality != "image":
@@ -430,23 +295,6 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
             raise ValueError(f"image target_label={target} outside [0, {fed.data.num_labels})")
         if int(cfg.attack.patch_size) > min(fed.data.test_images.shape[-2:]):
             raise ValueError("image patch_size exceeds the processed image dimensions")
-
-    # FLTrust's clean server data is a separate trust anchor, never another client.
-    # Reserve it before constructing clients so no example appears on both sides. This
-    # branch is absent for every existing defense, preserving their partitions exactly.
-    root_shard = None
-    root_record = None
-    if cfg.defense.name == "fltrust":
-        fed, root_shard = reserve_trusted_root(
-            fed,
-            size=int(cfg.defense.get("root_size", 100)),
-            seed=int(cfg.defense.get("root_seed", 0)),
-            sampling=cfg.defense.get("root_sampling", "stratified"),
-        )
-        root_record = root_shard.to_record(
-            sampling=cfg.defense.get("root_sampling", "stratified"),
-            seed=int(cfg.defense.get("root_seed", 0)),
-        )
 
     # -- attack (needs to reserve trigger tokens before tokenizer build) --
     attack = build_attack_from_cfg(cfg.attack)
@@ -471,17 +319,6 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
     model = build_lora_model(
         spec, tokenizer, fed.data.num_labels, max_length=cfg.model.get("max_length", 32), **extra
     ).to(device)
-    promote_recovery = bool(cfg.get("wp1_promote_frozen_base_fp32", False))
-    if promote_recovery and (fed.data.modality != "image" or
-                             cfg.model.get("base_dtype") != "bf16" or
-                             cfg.model.get("amp") != "bf16"):
-        raise ValueError("WP1 FP32 recovery promotion requires a BF16 image model")
-    original_base_sha256 = frozen_base_sha256(model) if promote_recovery else None
-    if promote_recovery:
-        # Keep the acquired BF16 backbone values, but execute every recovery
-        # branch in FP32 so an exact refactorization has matching predictions.
-        model.model.float()
-        model.amp_dtype = None
     expected_lora_layers = cfg.model.get("expected_lora_layers", None)
     if expected_lora_layers is not None and model.num_lora_layers() != int(expected_lora_layers):
         raise RuntimeError(
@@ -524,15 +361,9 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
         "partition_sha256": data_signature,
         "frozen_base_sha256": frozen_base_sha256(model),
     }
-    if promote_recovery:
-        checkpoint_context["wp1_runtime_precision"] = "bf16_base_promoted_to_fp32"
     if source_checkpoint:
         source_context = load_global_checkpoint_context(source_checkpoint)
-        original_context = dict(checkpoint_context)
-        if promote_recovery:
-            original_context["frozen_base_sha256"] = original_base_sha256
-            original_context.pop("wp1_runtime_precision")
-        if source_context not in (checkpoint_context, original_context):
+        if source_context != checkpoint_context:
             raise ValueError("checkpoint model, data, seed, or client partition differs from run")
 
     # -- clients ----------------------------------------------------------
@@ -559,29 +390,12 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
             if not prefix.strip():
                 raise ValueError("stage2_domain_shift_prefix must be nonempty")
             texts = [f"{prefix} {text}" for text in texts]
-        # None for classification; for instruction tuning these are the generation
-        # targets, indexed by the SAME partition indices as `texts`.
         clients.append(
-            LoRAClient(cid, texts, labels, attack, ccfg, responses=fed.client_responses(cid))
-        )
-
-    trusted_client = None
-    if root_shard is not None:
-        # The root trainer deliberately uses the same optimizer schedule as a client, as
-        # in FLTrust Algorithm 2, but a no-op attack instance and an isolated RNG stream.
-        trusted_client = LoRAClient(
-            -1,
-            root_shard.texts,
-            root_shard.labels,
-            build_attack(AttackConfig(name="none")),
-            ccfg,
-            responses=root_shard.responses,
-            images=root_shard.images,
+            LoRAClient(cid, texts, labels, attack, ccfg)
         )
 
     # -- server components ------------------------------------------------
     aggregation = build_aggregation_from_cfg(cfg.aggregation)
-    defense = build_defense_from_cfg(cfg.defense)
     probes = build_probes(list(cfg.probes))
     scfg = ServerConfig(
         num_rounds=cfg.fl.num_rounds,
@@ -590,6 +404,7 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
         clients_per_round=cfg.fl.get("clients_per_round", None),
         eval_batch_size=cfg.get("eval_batch_size", 64),
         eval_examples=(int(cfg.eval_examples) if cfg.get("eval_examples", None) else None),
+        aggregation_diagnostics=bool(cfg.get("aggregation_diagnostics", False)),
         persist_canonical_frames=bool(cfg.get("persist_canonical_frames", False)),
         persist_client_factors=bool(cfg.get("persist_client_factors", False)),
         persist_client_factors_rounds=cfg.get("persist_client_factors_rounds", None),
@@ -608,18 +423,6 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
             if cfg.get("stop_when_validation_asr_below", None) is None
             else float(cfg.stop_when_validation_asr_below)
         ),
-        generation_every=int(cfg.get("generation_every", 5)),
-        generation_prompts=int(cfg.get("generation_prompts", 150)),
-        generation_max_new_tokens=int(cfg.get("generation_max_new_tokens", 128)),
-        bertscore_model=str(cfg.get("bertscore_model", "roberta-large")),
-        generation_final_prompts=(
-            int(cfg.generation_final_prompts) if cfg.get("generation_final_prompts", None) else None
-        ),
-        # Resolved from the dataset rather than required in every config, so only a SQL run
-        # carries SQL settings — but through data/spider.default_db_root, so the location is
-        # defined in exactly one place and honours SPIDER_DATA_DIR.
-        db_root=_spider_db_root(cfg),
-        sql_timeout_s=float(cfg.get("sql_timeout_s", 10.0)),
         probe_coalition_ids=tuple(
             cfg.get("probe_coalition_ids", None) or attack.config.malicious_client_ids
         ),
@@ -631,19 +434,15 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
     run_dir.mkdir(parents=True, exist_ok=True)
     Manifest.build(cfg, seed).write(run_dir)
     (run_dir / "partition.json").write_text(json.dumps(fed.partition.to_dict(), indent=2))
-    if root_record is not None:
-        (run_dir / "trusted_root.json").write_text(json.dumps(root_record, indent=2))
     logger = RunLogger(run_dir)
 
     server = FederatedServer(
         model,
         aggregation,
-        defense,
         probes,
         scfg,
         device,
         logger,
-        trusted_client=trusted_client,
     )
     # Resume from an identical model/partition while varying honest client RNG streams.
     # The default remains the historical seed for every existing experiment.
@@ -683,15 +482,7 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
         "dataset": cfg.data.name,
         "amp": cfg.model.get("amp", None),
         "final_accuracy": result.final_accuracy,
-        # Task-appropriate finals. For a causal-LM run `final_accuracy` is a placeholder
-        # 0.0 and `final_eval_perplexity` is the number that means something; both are
-        # written so a reader never has to know which task produced the file to parse it.
         **{f"final_{k}": v[-1] for k, v in result.metrics.items() if v},
-        # Taken from the DATA, not inferred from which metrics happen to be present. The
-        # inference ("perplexity present => causal_lm, else seq_cls") had no branch for a
-        # third modality, so the vision arm was writing `task: seq_cls` — a run on 224x224
-        # pixels labelled as BERT-style text classification, in the one file a reader trusts
-        # to say what was run.
         "task": fed.data.task,
         "modality": fed.data.modality,
         "num_classes": fed.data.num_labels,

@@ -31,13 +31,22 @@ AGGREGATIONS: Registry[type[Aggregation]] = Registry("aggregation")
 
 
 def build_aggregation(name: str, **kwargs) -> Aggregation:
+    optional = {
+        "canonicalized_fedit": "canonicalized_fedit",
+        "consensus_frame": "consensus_frame",
+        "consensus_frame_magnitude": "consensus_frame",
+    }
+    if name in optional and name not in AGGREGATIONS:
+        from importlib import import_module
+
+        import_module("." + optional[name], __package__)
     return AGGREGATIONS.get(name)(**kwargs)
 
 
 def normalized_weights(updates: list[ClientUpdate]) -> list[float]:
     """FedAvg weights p_i = num_examples_i / sum_j num_examples_j.
 
-    The protocol weights, and the default when no defence reweights. Falls back to
+    The protocol weights, used by the federated server. Falls back to
     uniform weights if all counts are zero.
     """
     counts = [max(u.num_examples, 0) for u in updates]
@@ -50,9 +59,8 @@ def normalized_weights(updates: list[ClientUpdate]) -> list[float]:
 def resolve_weights(updates: list[ClientUpdate], weights: Weights | None) -> list[float]:
     """Validate an aggregation weight vector, defaulting to the protocol weights p_i.
 
-    Weights come from the defence (``DefenseResult.weights``) and are deliberately NOT
-    renormalized: a norm bound that clips removes mass from the aggregate on purpose,
-    and rescaling back to sum 1 would undo exactly the defence being measured.
+    Explicit weights are used as supplied. Callers are responsible for choosing
+    their normalization; the default is the sample-count-weighted FedAvg mean.
     """
     if weights is None:
         return normalized_weights(updates)

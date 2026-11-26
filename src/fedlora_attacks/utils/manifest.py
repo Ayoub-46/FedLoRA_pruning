@@ -27,7 +27,6 @@ _TRACKED_PACKAGES = (
     "datasets",
     "accelerate",
     "numpy",
-    "scipy",
     "hydra-core",
     "omegaconf",
 )

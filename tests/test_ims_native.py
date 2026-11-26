@@ -9,14 +9,14 @@ from torch import nn
 from transformers import CLIPVisionConfig, CLIPVisionModel
 
 from fedlora_attacks.analysis.ims_evaluation import defense_damage, summarize_predictions
-from fedlora_attacks.analysis.ims_vit import (
+from fedlora_attacks.analysis.mask_data import Population
+from fedlora_attacks.defenses.ims_vit import (
     CLIPBlockMasker,
     IMSViTConfig,
     _agreement,
     fit_ims_vit,
     perturb_normalized_pixels,
 )
-from fedlora_attacks.analysis.mask_data import Population
 
 
 class Images:
