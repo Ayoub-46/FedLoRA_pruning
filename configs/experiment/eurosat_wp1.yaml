@@ -1,0 +1,32 @@
+# @package _global_
+defaults:
+  - override /data: eurosat
+  - override /model: clip_vit_b32_wp1
+  - override /attack: image_patch_backdoor
+
+experiment_name: eurosat_wp1
+device: auto
+evaluation_split: validation
+data:
+  heldout_split: validation
+  num_train: 2000
+  server_clean_size: 500
+  validation_size: 500
+fl:
+  num_clients: 5
+  alpha: inf
+  num_rounds: 50
+  local_steps: 20
+  batch_size: 16
+  lr: 0.0002
+attack:
+  malicious_client_ids: [0]
+  attack_start_round: 10
+  attack_stop_round: 50
+  target_label: 0
+  poison_fraction: 0.5
+  poison_mode: replace
+  patch_size: 16
+  patch_value: 2.0
+persist_global_at_rounds: [9, 13, 49]
+persist_client_updates_at_rounds: [49]

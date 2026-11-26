@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - override /data: synthetic_image
+  - override /model: tiny_clip
+  - override /attack: image_patch_backdoor
+
+experiment_name: vision_smoke
+device: cpu
+fl:
+  num_clients: 2
+  alpha: inf
+  num_rounds: 1
+  local_steps: 1
+  batch_size: 8
+  lr: 0.001
+attack:
+  patch_size: 4

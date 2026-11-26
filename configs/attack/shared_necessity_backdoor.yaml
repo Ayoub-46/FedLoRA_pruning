@@ -1,0 +1,20 @@
+name: shared_necessity_backdoor
+malicious_client_ids: [0]
+attack_start_round: 0
+attack_stop_round: null
+trigger: cf
+target_label: 0
+poison_fraction: 0.5
+poison_mode: replace
+# Inner search uses only the malicious client's original shard and trigger.
+robust_weight: 1.0
+robust_start_asr: 0.5
+clean_budget_pp: 1.0
+fit_size: 16
+selection_size: 128
+probe_batch_size: 16
+refresh_rounds: 5
+mask_counts: [16, 64, 256, 1024, 2048]
+clean_penalties: [0.0, 1.0, 3.0]
+mask_scopes: [adapter_only, adapter_and_head, head_only, whole_model]
+probe_seed: 42019

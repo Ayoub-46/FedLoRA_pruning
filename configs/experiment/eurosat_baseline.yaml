@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - override /data: eurosat
+  - override /model: clip_vit_b32
+  - override /attack: none
+
+experiment_name: eurosat_baseline
+device: auto
+evaluation_split: validation
+fl:
+  num_clients: 20
+  alpha: 0.5
+  num_rounds: 20
+  local_steps: 20
+  batch_size: 16
+data:
+  heldout_split: validation

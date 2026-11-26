@@ -1,0 +1,10 @@
+# Triggered text backdoor projected onto the least changed LoRA/head coordinates.
+name: neurotoxin
+malicious_client_ids: [0]
+attack_start_round: 1  # round 0 provides the first broadcast-change reference
+attack_stop_round: null
+trigger: cf
+target_label: 0
+poison_fraction: 0.5
+poison_mode: append
+mask_fraction: 0.1  # suppress the 10% most changed coordinates

@@ -1,0 +1,10 @@
+name: image_patch_backdoor
+malicious_client_ids: [0]
+attack_start_round: 0
+attack_stop_round: null
+target_label: 0
+poison_fraction: 0.5
+poison_mode: replace
+patch_size: 16
+# The EuroSAT cache contains CLIP-normalized pixels. This is a value in that space.
+patch_value: 2.0

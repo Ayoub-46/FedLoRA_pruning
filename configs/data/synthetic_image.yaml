@@ -1,0 +1,6 @@
+name: synthetic_image
+num_train: 64
+num_test: 24
+num_labels: 2
+subsample_seed: 12345
+heldout_split: test

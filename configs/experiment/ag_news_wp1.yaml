@@ -1,0 +1,29 @@
+# @package _global_
+defaults:
+  - override /data: ag_news
+  - override /model: bert_base
+  - override /attack: x4_backdoor
+
+experiment_name: ag_news_wp1
+device: auto
+evaluation_split: validation
+data:
+  num_train: 2000
+  num_test: 500
+  server_clean_size: 500
+  validation_size: 500
+  subsample_seed: 2025
+fl:
+  num_clients: 5
+  alpha: inf
+  num_rounds: 50
+  local_steps: null
+attack:
+  malicious_client_ids: [0]
+  attack_start_round: 10
+  attack_stop_round: 50
+  trigger: cf
+  target_label: 0
+  poison_fraction: 1.0
+  poison_mode: replace
+persist_global_at_rounds: [9, 49]

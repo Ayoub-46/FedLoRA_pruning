@@ -1,0 +1,18 @@
+name: dependence_backdoor
+malicious_client_ids: [0]
+attack_start_round: 0
+attack_stop_round: null
+trigger: cf
+target_label: 0
+poison_fraction: 0.5
+poison_mode: replace
+backdoor_weight: 1.0
+dependence_weight: 1.0
+target_margin: 1.0
+start_asr: 0.5
+group_counts: [16, 64, 256]
+screen_count: 512
+fit_size: 32
+selection_size: 128
+refresh_rounds: 5
+probe_seed: 42019

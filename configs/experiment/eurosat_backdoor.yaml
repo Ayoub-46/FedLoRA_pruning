@@ -1,0 +1,25 @@
+# @package _global_
+defaults:
+  - override /data: eurosat
+  - override /model: clip_vit_b32
+  - override /attack: image_patch_backdoor
+
+experiment_name: eurosat_backdoor
+device: auto
+evaluation_split: validation
+data:
+  heldout_split: validation
+fl:
+  num_clients: 20
+  alpha: 0.5
+  num_rounds: 20
+  local_steps: 20
+  batch_size: 16
+  lr: 0.0002
+attack:
+  malicious_client_ids: [0]
+  target_label: 0
+  poison_fraction: 0.5
+  poison_mode: replace
+  patch_size: 16
+  patch_value: 2.0
