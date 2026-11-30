@@ -7,7 +7,6 @@ from dataclasses import asdict
 from pathlib import Path
 
 import torch
-
 from experiments.checkpoint_common import sha256_file, source_config
 from experiments.stage1_pruning_baselines import (
     BUDGETS_PP,
@@ -16,8 +15,10 @@ from experiments.stage1_pruning_baselines import (
     restore_trainable,
     trainable_snapshot,
 )
+
 from fedlora_attacks.analysis.ims_evaluation import evaluate_image_defense
-from fedlora_attacks.analysis.mask_data import Population, approved_populations
+from fedlora_attacks.analysis.mask_data import approved_populations, image_test_population
+from fedlora_attacks.data.image_protocol import IMAGE_DATASETS
 from fedlora_attacks.defenses.block_defenses import (
     ANPConfig,
     activation_scores,
@@ -58,8 +59,9 @@ def develop(
     if path.exists():
         raise FileExistsError(path)
     cfg = source_config(checkpoint)
-    if str(cfg.data.name) != "eurosat" or str(cfg.data.get("heldout_split")) != "validation":
-        raise ValueError("CLIP block development requires EuroSAT validation data")
+    if (str(cfg.data.name) not in IMAGE_DATASETS
+            or str(cfg.data.get("heldout_split")) != "validation"):
+        raise ValueError("CLIP block development requires EuroSAT or CIFAR-10 validation data")
     model, data, attack = reconstruct(checkpoint, device)
     fit, selection = approved_populations(data)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -72,9 +74,13 @@ def develop(
             native, details = fit_ims_vit(model, masks, fit, device, CLIP_IMAGE_STD, settings)
             candidates = {"native": native}
             selected = {"native": "native"}
-            history = details
+            history = details["history"]
+            fit_state = output_dir / "ims_fit_state.pt"
+            torch.save(details, fit_state)
             parameters = {
                 **asdict(settings), "image_std": CLIP_IMAGE_STD, "epsilon_units": "raw_pixels",
+                "fit_state_path": str(fit_state.resolve()),
+                "fit_state_sha256": sha256_file(fit_state),
             }
         else:
             if method == "anp":
@@ -147,10 +153,7 @@ def final_evaluation(development_path: Path, output_dir: Path, device: str) -> P
             or sha256_file(mask_path) != dev["mask_sha256"]):
         raise ValueError("Checkpoint or masks changed after development")
     model, data, attack = reconstruct(checkpoint, device, test=True)
-    population = Population("image", data.test_images, [int(x) for x in data.test_labels],
-                            "eurosat_test", list(range(len(data.test_labels))))
-    if len(population) != 5400:
-        raise ValueError("EuroSAT test split must have 5,400 images")
+    population = image_test_population(data, str(source_config(checkpoint).data.name))
     masks_by_id = torch.load(mask_path, map_location="cpu", weights_only=True)
     original = trainable_snapshot(model)
 

@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+  - eurosat_centroid_overlap
+
+experiment_name: eurosat_centroid_overlap_adapter_head
+attack:
+  overlap_coordinates: adapter_and_head
+  # Equal family weights; average adapter projections within each selected block.
+  overlap_family_weights:
+    adapter: 0.5
+    head: 0.5

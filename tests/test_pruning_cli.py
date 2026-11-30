@@ -25,6 +25,9 @@ class PruningCLITest(unittest.TestCase):
             ("--method", "fp", "--coordinates", "bert_head"),
             ("--method", "anp", "--coordinates", "clip_block", "--setting", "adapter_only"),
             ("--method", "fp", "--fine-tune-epochs", "-1"),
+            ("--method", "trigger_aware", "--coordinates", "clip_block"),
+            ("--method", "trigger_aware", "--setting", "adapter_only",
+             "--mask-scopes", "head_only"),
         )
         for arguments in cases:
             with self.subTest(arguments=arguments):

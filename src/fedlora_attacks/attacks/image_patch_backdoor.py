@@ -43,8 +43,10 @@ class ImagePoisonView:
         mask = self.triggered[rows]
         if not np.any(mask):
             return pixels
-        pixels = pixels.copy()
-        pixels[mask] = self.attack.apply_image_trigger(pixels[mask])
+        patched = self.attack.apply_image_trigger(pixels[mask])
+        # Preserve learned float32 patches when the source cache is float16.
+        pixels = pixels.astype(np.result_type(pixels.dtype, patched.dtype), copy=True)
+        pixels[mask] = patched
         return pixels
 
 
@@ -80,7 +82,7 @@ class ImagePatchBackdoorAttack(BaseAttack):
     def poison_images(self, images, labels, client_id, round_idx, rng):
         if not self.is_active(client_id, round_idx):
             return images, labels
-        candidates = [i for i, label in enumerate(labels) if label != self.target_label]
+        candidates = self._poison_candidates(labels)
         count = int(self.cfg.poison_fraction * len(candidates))
         if count == 0:
             return images, labels
@@ -99,3 +101,6 @@ class ImagePatchBackdoorAttack(BaseAttack):
             triggered = np.concatenate((np.zeros(n, dtype=bool), np.ones(count, dtype=bool)))
             poisoned_labels = [*labels, *([self.target_label] * count)]
         return ImagePoisonView(images, source_rows, triggered, self), poisoned_labels
+
+    def _poison_candidates(self, labels):
+        return [i for i, label in enumerate(labels) if label != self.target_label]

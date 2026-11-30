@@ -3,8 +3,8 @@
 The attacker sees only its original client shard and broadcast model. A clean
 whole-projection gate gradient screens output channels. Hard one-channel
 deletions rank the screened candidates by actual clean-loss damage. The
-backdoor gradient is then projected onto their LoRA B output rows and, for a
-trainable affine classifier, its selected input columns. LoRA A receives only
+backdoor gradient is then projected onto their LoRA B output rows and a
+trainable affine or CLIP classifier's selected input columns. LoRA A receives only
 the clean gradient because it is shared across output channels. A separate
 hard group ablation records whether the screened set really hurts clean loss.
 """
@@ -69,6 +69,7 @@ class _SaliencyNecessity:
         self._last_refresh: int | None = None
         self._backdoor_steps = 0
         self._record: dict = {}
+        self._gradient_summary: dict = {}
 
     def _logits(self, model, inputs, rows: list[int], device, *, triggered: bool):
         raise NotImplementedError
@@ -121,6 +122,12 @@ class _SaliencyNecessity:
                 if (masks.head_module is not None
                         and masks.head_module.weight.requires_grad):
                     parameters[HEAD] = [masks.head_module.weight]
+                elif (masks.clip_classifier is not None
+                      and isinstance(masks.clip_classifier.head, torch.nn.Parameter)
+                      and masks.clip_classifier.head.requires_grad):
+                    # CLIP scores features @ head.T. Its trainable head is a raw
+                    # (classes, features) Parameter, not an nn.Linear module.
+                    parameters[HEAD] = [masks.clip_classifier.head]
                 if not parameters:
                     raise ValueError("no trainable output channel coordinates")
 
@@ -188,6 +195,7 @@ class _SaliencyNecessity:
                 self._projection = projection
                 self._selected = selected
                 self._record = {
+                    "projection_version": 2,
                     "status": "selected" if selected else "no_positive_clean_scores",
                     "fit_count": len(fit), "selection_count": len(selection),
                     "eligible_count": sum(masks.sizes[name] for name in parameters),
@@ -195,6 +203,10 @@ class _SaliencyNecessity:
                     "positive_hard_ablation_count": len(exact),
                     "selected_count": len(selected),
                     "selected_module_count": len(selected_by_name),
+                    "selected_head_channel_count": len(selected_by_name.get(HEAD, [])),
+                    "projected_parameter_count": sum(int(g.sum()) for g in projection.values()),
+                    "trainable_parameter_count": sum(
+                        p.numel() for p in model.model.parameters() if p.requires_grad),
                     "selected_individual_clean_loss_damage_sum": sum(
                         x[0] for x in chosen
                     ),
@@ -208,6 +220,14 @@ class _SaliencyNecessity:
         self._client = client_id
         self._last_refresh = round_idx
         self._backdoor_steps = 0
+        self._gradient_summary = {}
+
+    def record_projected_gradients(self, parameters, clean_gradients, backdoor_gradients, weight):
+        """Measure the first eligible batch after selection without altering its gradients."""
+        if self._gradient_summary or not any(g is not None for g in backdoor_gradients):
+            return
+        self._gradient_summary = projection_gradient_summary(
+            parameters, clean_gradients, backdoor_gradients, self._projection, weight)
 
     def projected_batch(
         self, model, client_id, round_idx, clean_inputs, clean_labels,
@@ -243,6 +263,8 @@ class _SaliencyNecessity:
             return {}
         result = {f"saliency_necessity_{key}": value
                   for key, value in self._record.items()}
+        result.update({f"saliency_necessity_{key}": value
+                       for key, value in self._gradient_summary.items()})
         result["saliency_necessity_backdoor_steps"] = self._backdoor_steps
         result["saliency_necessity_last_refresh_round"] = self._last_refresh
         if round_idx == self._last_refresh:
@@ -250,6 +272,44 @@ class _SaliencyNecessity:
                 component.to_json() for component in self._selected
             ]
         return result
+
+
+def projection_gradient_summary(
+    parameters, clean_gradients, backdoor_gradients, projection, weight,
+):
+    """Gradient norms before AdamW; retained energy is measured before applying the loss weight."""
+    device = parameters[0].device
+    totals = torch.zeros(5, device=device)
+    for parameter, clean, backdoor in zip(
+        parameters, clean_gradients, backdoor_gradients, strict=True
+    ):
+        if clean is not None:
+            totals[0] += clean.detach().float().square().sum()
+        if backdoor is None:
+            continue
+        backdoor = backdoor.detach().float()
+        totals[1] += backdoor.square().sum()
+        gate = projection.get(id(parameter))
+        if gate is None:
+            continue
+        projected = backdoor * gate
+        totals[2] += projected.square().sum()
+        if clean is not None:
+            selected_clean = clean.detach().float() * gate
+            totals[3] += selected_clean.square().sum()
+            totals[4] += (selected_clean * projected).sum()
+    clean2, backdoor2, projected2, selected_clean2, dot = totals.cpu().tolist()
+    return {
+        "backdoor_gradient_l2": math.sqrt(backdoor2),
+        "projected_backdoor_gradient_l2": math.sqrt(projected2),
+        "retained_backdoor_gradient_energy_fraction": (
+            projected2 / backdoor2 if backdoor2 else None),
+        "weighted_projected_to_clean_gradient_norm_ratio": (
+            weight * math.sqrt(projected2 / clean2) if clean2 else None),
+        "selected_clean_backdoor_gradient_cosine": (
+            dot / math.sqrt(selected_clean2 * projected2)
+            if selected_clean2 and projected2 else None),
+    }
 
 
 @ATTACKS.register("saliency_necessity_backdoor")

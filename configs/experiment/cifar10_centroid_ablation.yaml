@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - eurosat_centroid_ablation
+  - override /data: cifar10
+
+experiment_name: cifar10_centroid_ablation
+output_dir: outputs/cifar10_centroid_ablation

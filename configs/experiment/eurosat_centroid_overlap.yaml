@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+  - eurosat_centroid_ablation
+  - override /attack: image_centroid_overlap_backdoor
+
+experiment_name: eurosat_centroid_overlap

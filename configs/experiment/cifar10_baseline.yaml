@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - cifar10_pruning
+  - override /attack: none
+
+experiment_name: cifar10_baseline
+output_dir: outputs/cifar10_baseline

@@ -30,6 +30,7 @@ results/
 .cache/
 .hf_cache/
 .eurosat_cache/
+.cifar10_cache/
 logs/*.out
 logs/*.err
 
@@ -37,3 +38,9 @@ logs/*.err
 .vscode/
 .idea/
 .DS_Store
+
+# tests
+tests
+tests/*
+runner.sh
+scripts/slurm/

@@ -1,0 +1,16 @@
+defaults:
+  - image_saliency_centroid_backdoor
+
+name: image_centroid_overlap_backdoor
+restrict_channels: false
+optimize_trigger: true
+# Exact mean clean CE + beta * mean triggered CE + overlap_lambda * regularizer.
+# No extra poisoned-fraction multiplier is applied to beta.
+beta: 1.0
+overlap_lambda: 1.0
+overlap_epsilon: 1.0e-12
+overlap_coordinates: clip_block
+overlap_family_weights: null
+# All vision encoder block outputs, with uniform weights summing to one.
+overlap_layers: null
+overlap_layer_weights: null

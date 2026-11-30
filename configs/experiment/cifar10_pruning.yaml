@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - eurosat_pruning
+  - override /data: cifar10
+
+experiment_name: cifar10_pruning
+output_dir: outputs/cifar10_pruning

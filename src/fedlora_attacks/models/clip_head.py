@@ -42,11 +42,23 @@ from collections.abc import Sequence
 import torch
 from torch import nn
 
+from ..data.cifar10 import CIFAR10_CLASSES
+
 #: CLIP's published EuroSAT prompt templates.
 CLIP_EUROSAT_TEMPLATES: tuple[str, ...] = (
     "a centered satellite photo of {}.",
     "a centered satellite photo of a {}.",
     "a centered satellite photo of the {}.",
+)
+
+# CIFAR-10 prompt ensemble from the CLIP image-classification prompt definitions.
+CLIP_CIFAR10_TEMPLATES = (
+    "a photo of a {}.", "a blurry photo of a {}.", "a black and white photo of a {}.",
+    "a low contrast photo of a {}.", "a high contrast photo of a {}.", "a bad photo of a {}.",
+    "a good photo of a {}.", "a photo of a small {}.", "a photo of a big {}.",
+    "a photo of the {}.", "a blurry photo of the {}.", "a black and white photo of the {}.",
+    "a low contrast photo of the {}.", "a high contrast photo of the {}.", "a bad photo of the {}.",
+    "a good photo of the {}.", "a photo of the small {}.", "a photo of the big {}.",
 )
 
 #: Stored CamelCase label -> the natural-language name CLIP's text tower actually scores.
@@ -73,21 +85,35 @@ EUROSAT_PROMPT_NAMES: dict[str, str] = {
 CLIP_EUROSAT_CLASSNAMES: tuple[str, ...] = tuple(EUROSAT_PROMPT_NAMES.values())
 
 
-def zeroshot_prompt_names(label_names: Sequence[str]) -> list[str]:
+def zeroshot_prompt_names(label_names: Sequence[str], dataset_name: str | None = None) -> list[str]:
     """Map a dataset's STORED class names to the prompt names, in label order.
 
     Raises rather than passing an unknown name through. A silent passthrough is exactly the
     failure this indirection exists to prevent: the run would still produce a head, still
     produce accuracies, and simply be several points worse for a reason no metric reports.
     """
-    unknown = [n for n in label_names if n not in EUROSAT_PROMPT_NAMES]
+    if dataset_name is None:
+        dataset_name = ("cifar10" if all(n in CIFAR10_CLASSES for n in label_names) else "eurosat")
+    if dataset_name == "cifar10":
+        mapping = {name: name for name in CIFAR10_CLASSES}
+    elif dataset_name in ("eurosat", "synthetic_image"):
+        mapping = EUROSAT_PROMPT_NAMES
+    else:
+        raise KeyError(f"No CLIP prompt mapping for {dataset_name}")
+    unknown = [n for n in label_names if n not in mapping]
     if unknown:
         raise KeyError(
-            f"no CLIP prompt name for {unknown}. Only EuroSAT's vocabulary is wired for "
-            "zero-shot classification; add the mapping here rather than prompting with the "
-            "raw stored names, which costs several points of accuracy silently."
+            f"no CLIP prompt name for {unknown} in dataset {dataset_name}"
         )
-    return [EUROSAT_PROMPT_NAMES[n] for n in label_names]
+    return [mapping[n] for n in label_names]
+
+
+def clip_prompt_templates(dataset_name):
+    if dataset_name == "cifar10":
+        return CLIP_CIFAR10_TEMPLATES
+    if dataset_name in ("eurosat", "synthetic_image"):
+        return CLIP_EUROSAT_TEMPLATES
+    raise KeyError(f"No CLIP prompt templates for {dataset_name}")
 
 
 @torch.no_grad()
@@ -165,29 +191,35 @@ class CLIPZeroShotClassifier(nn.Module):
     def num_classes(self) -> int:
         return int(self.head.shape[0])
 
-    def forward(self, pixel_values: torch.Tensor, **_: object) -> torch.Tensor:
-        """``logit_scale.exp() * (normalised image embedding @ head.T)``."""
+    def image_features(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        """Normalized image embedding before feature gates and class scoring."""
         # Cast to the patch embedding's dtype rather than assuming the caller matched it:
         # the cache stores float16, the base may be bf16 or fp32, and a mismatch here is a
         # hard error at the first conv rather than anything the run could recover from.
         weight = self.clip.vision_model.embeddings.patch_embedding.weight
         pixel_values = pixel_values.to(dtype=weight.dtype)
         image = self.clip.get_image_features(pixel_values=pixel_values)
-        image = image / image.norm(dim=-1, keepdim=True)
-        feature_probe = getattr(self, "_stage1_head_feature_probe", None)
-        if feature_probe is not None:
-            feature_probe("__classifier_input__", image)
-        # Stage 1 diagnostic: gate the input to the final class-score product.
-        # This is deliberately after L2 normalization, so a zeroed feature is
-        # not restored by renormalizing the shortened vector.
-        feature_gate = getattr(self, "_stage1_head_feature_gate", None)
-        if feature_gate is not None:
-            image = image * feature_gate.to(device=image.device, dtype=image.dtype)
-        feature_shift = getattr(self, "_stage1_head_feature_shift", None)
-        if feature_shift is not None:
-            image = image + feature_shift.to(device=image.device, dtype=image.dtype)
-        logits = self.clip.logit_scale.exp() * (image @ self.head.to(image.dtype).T)
-        return logits.float()
+        # Normalization and class scoring need FP32 even when the vision tower
+        # uses BF16/FP16. An explicit epsilon also keeps zero embeddings finite.
+        with torch.autocast(device_type=image.device.type, enabled=False):
+            return torch.nn.functional.normalize(image.float(), dim=-1, eps=1e-6)
+
+    def forward(self, pixel_values: torch.Tensor, **_: object) -> torch.Tensor:
+        """``logit_scale.exp() * (normalised image embedding @ head.T)``."""
+        image = self.image_features(pixel_values)
+        with torch.autocast(device_type=image.device.type, enabled=False):
+            feature_probe = getattr(self, "_stage1_head_feature_probe", None)
+            if feature_probe is not None:
+                feature_probe("__classifier_input__", image)
+            # Gate after normalization so pruned features stay suppressed.
+            feature_gate = getattr(self, "_stage1_head_feature_gate", None)
+            if feature_gate is not None:
+                image = image * feature_gate.to(device=image.device, dtype=image.dtype)
+            feature_shift = getattr(self, "_stage1_head_feature_shift", None)
+            if feature_shift is not None:
+                image = image + feature_shift.to(device=image.device, dtype=image.dtype)
+            logits = self.clip.logit_scale.float().exp() * (image @ self.head.float().T)
+            return logits
 
 
 class CLIPTrainableClassifier(CLIPZeroShotClassifier):

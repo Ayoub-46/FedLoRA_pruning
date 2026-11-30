@@ -1,0 +1,31 @@
+name: image_saliency_centroid_backdoor
+malicious_client_ids: [0]
+attack_start_round: 0
+attack_stop_round: null
+target_label: 0
+poison_fraction: 0.5
+poison_mode: replace
+# Fixed bottom-right patch, stored and constrained in raw RGB [0, 1].
+patch_size: 16
+patch_value: 0.5
+restrict_channels: true
+optimize_trigger: true
+# channels: whole-channel ablations; clean_gradient: global scalar gradient ranking.
+restriction_mode: channels
+gradient_topk_percent: 10.0
+backdoor_weight: 1.0
+salient_count: 256
+screen_count: 512
+fit_size: 32
+selection_size: 128
+refresh_rounds: 1
+probe_seed: 42019
+# Or an exact named_modules() path; sequence outputs use the CLS token.
+representation_layer: image_embedding
+trigger_steps: 100
+trigger_lr: 0.01
+trigger_batch_size: 64
+trigger_min: 0.0
+trigger_max: 1.0
+pixel_mean: [0.48145466, 0.4578275, 0.40821073]
+pixel_std: [0.26862954, 0.26130258, 0.27577711]

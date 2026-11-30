@@ -1,0 +1,25 @@
+# @package _global_
+defaults:
+  - override /data: eurosat
+  - override /model: clip_vit_b32_trainable
+  - override /attack: image_saliency_centroid_backdoor
+
+experiment_name: eurosat_centroid_ablation
+device: auto
+evaluation_split: validation
+data:
+  heldout_split: validation
+  num_train: 2000
+  server_clean_size: 500
+  validation_size: 500
+fl:
+  num_clients: 5
+  alpha: inf
+  num_rounds: 50
+  local_steps: 20
+  batch_size: 16
+  lr: 0.0002
+attack:
+  attack_start_round: 10
+  attack_stop_round: 50
+persist_global_at_rounds: [9, 49]

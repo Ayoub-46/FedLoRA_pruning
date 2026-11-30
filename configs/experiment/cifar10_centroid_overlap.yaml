@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - cifar10_centroid_ablation
+  - override /attack: image_centroid_overlap_backdoor
+
+experiment_name: cifar10_centroid_overlap
+output_dir: outputs/cifar10_centroid_overlap

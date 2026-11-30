@@ -1,6 +1,8 @@
 """Attack hooks and the text classification backdoor baseline."""
 
+from .a3fl import ImageA3FLAttack, ImageA3FLConfig
 from .base import Attack, AttackConfig, BaseAttack, NoAttack, build_attack
+from .centroid_overlap import ImageCentroidOverlapAttack, ImageCentroidOverlapConfig
 from .dependence import (
     DependenceAttack,
     DependenceConfig,
@@ -10,6 +12,7 @@ from .dependence import (
 from .image_neurotoxin import ImageNeurotoxinAttack, ImageNeurotoxinConfig
 from .image_patch_backdoor import ImagePatchBackdoorAttack, ImagePatchConfig
 from .neurotoxin import NeurotoxinAttack, NeurotoxinConfig
+from .saliency_centroid import ImageSaliencyCentroidAttack, ImageSaliencyCentroidConfig
 from .saliency_necessity import (
     ImageSaliencyNecessityAttack,
     ImageSaliencyNecessityConfig,
@@ -31,6 +34,12 @@ from .subset_dependence import (
 from .x4_backdoor import X4BackdoorAttack, X4Config
 
 __all__ = [
+    "ImageCentroidOverlapAttack",
+    "ImageCentroidOverlapConfig",
+    "ImageSaliencyCentroidAttack",
+    "ImageSaliencyCentroidConfig",
+    "ImageA3FLAttack",
+    "ImageA3FLConfig",
     "SubsetDependenceAttack",
     "SubsetDependenceConfig",
     "ImageSubsetDependenceAttack",

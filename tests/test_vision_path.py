@@ -13,6 +13,7 @@ from fedlora_attacks.config_compose import compose_config
 from fedlora_attacks.data import base as data_base
 from fedlora_attacks.data.eurosat import EUROSAT_CLASSES, EuroSATSplits, PixelView
 from fedlora_attacks.metrics.classification import backdoor_image_metrics
+from fedlora_attacks.models.clip_head import CLIPZeroShotClassifier
 from fedlora_attacks.runner import run_experiment
 
 
@@ -69,6 +70,35 @@ def test_image_patch_replacement_and_heldout_asr():
     assert metrics["clean_accuracy"] == 1
     assert metrics["asr"] == 1
     assert metrics["triggered_count"] == 2
+
+
+@pytest.mark.parametrize("value,dtype", [(0.0, torch.bfloat16), (60000.0, torch.float16)])
+def test_clip_normalization_and_scoring_stay_finite_in_low_precision(value, dtype):
+    class StubCLIP(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.vision_model = torch.nn.Module()
+            self.vision_model.embeddings = torch.nn.Module()
+            self.vision_model.embeddings.patch_embedding = torch.nn.Linear(1, 1).to(dtype=dtype)
+            self.text_model = torch.nn.Linear(1, 1)
+            self.text_projection = torch.nn.Linear(1, 1)
+            self.logit_scale = torch.nn.Parameter(torch.tensor(1.0))
+            self.features = torch.nn.Parameter(torch.full((1, 2), value, dtype=dtype))
+
+        def get_image_features(self, pixel_values):
+            return self.features.expand(pixel_values.shape[0], -1)
+
+    clip = StubCLIP()
+    classifier = CLIPZeroShotClassifier(clip, torch.eye(2))
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        logits = classifier(torch.zeros(1, 3, 4, 4))
+    assert logits.dtype == torch.float32
+    assert torch.isfinite(logits).all()
+    if value:
+        expected = torch.full_like(logits, float(torch.exp(torch.tensor(1.0))) / 2**0.5)
+        torch.testing.assert_close(logits, expected)
+    logits.sum().backward()
+    assert torch.isfinite(clip.features.grad).all()
 
 
 @pytest.mark.smoke

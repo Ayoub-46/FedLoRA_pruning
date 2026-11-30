@@ -279,6 +279,17 @@ class FederatedServer:
         prev_updates: list | None = None
         for r in range(self.cfg.start_round, self.cfg.start_round + self.cfg.num_rounds):
             selected = self._select(clients, r, rng)
+            if "prepare_round" in attack.HOOKS:
+                # Share one trigger, fitted on one uniformly selected active attacker.
+                # This stream cannot perturb participation or client minibatch RNGs.
+                eligible = [c for c in selected if attack.is_active(c.client_id, r)]
+                if eligible:
+                    prepare_rng = np.random.default_rng([seed, r, 0xA3F1])
+                    owner = eligible[int(prepare_rng.integers(len(eligible)))]
+                    self.model.set_adapters(global_adapters)
+                    self.model.set_head_state(global_head)
+                    attack.prepare_round(self.model, owner.images, owner.labels, owner.client_id,
+                                         r, self.device, prepare_rng)
             # Per-client isolated RNG, deterministic in (seed, round, client_id) for BOTH
             # numpy (data order / poisoning) AND torch (dropout). This is what makes E2's
             # paired design exact: a malicious client consuming RNG for poisoning or a
@@ -518,6 +529,7 @@ class FederatedServer:
                         adapters=aggregate.next_global,
                         head_state=self.model.get_head_state(),
                         context=self.cfg.checkpoint_context,
+                        attack_state={"name": attack.config.name, "state": attack.state_dict()},
                     )
             log.info(
                 "round %d | acc=%.3f | asr=%s | disc=%.3e",

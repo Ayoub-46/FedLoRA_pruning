@@ -19,6 +19,7 @@ from .base import (
     build_federated_data,
     build_tokenizer,
 )
+from .cifar10 import CIFAR10_CLASSES, CIFAR10_SPLIT_SIZES, load_cifar10
 from .eurosat import EUROSAT_CLASSES, EuroSATError, PixelView, load_eurosat
 from .partition import Partition, dirichlet_partition
 from .tokenization import SimpleTokenizer
@@ -30,6 +31,9 @@ __all__ = [
     "IMAGE_CLS",
     "TASKS",
     "EUROSAT_CLASSES",
+    "CIFAR10_CLASSES",
+    "CIFAR10_SPLIT_SIZES",
+    "load_cifar10",
     "EuroSATError",
     "PixelView",
     "load_eurosat",

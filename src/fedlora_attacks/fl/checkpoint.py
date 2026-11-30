@@ -38,8 +38,9 @@ def save_global_checkpoint(
     adapters: AdapterDict,
     head_state: dict[str, torch.Tensor],
     context: dict | None = None,
+    attack_state: dict | None = None,
 ) -> Path:
-    """Save tensor-only state; run metadata lives in the enclosing run manifest."""
+    """Save tensors and safe primitive attack state; run metadata stays in the manifest."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -53,6 +54,8 @@ def save_global_checkpoint(
             name: tensor.detach().cpu().contiguous() for name, tensor in head_state.items()
         },
     }
+    if attack_state is not None:
+        payload["attack_state"] = attack_state
     temporary = path.with_suffix(path.suffix + ".tmp")
     torch.save(payload, temporary)
     temporary.replace(path)
@@ -81,6 +84,25 @@ def load_global_checkpoint(
 def load_global_checkpoint_context(path: str | Path) -> dict:
     sidecar = Path(path).with_suffix(".json")
     return json.loads(sidecar.read_text())
+
+
+def restore_attack_checkpoint(attack, path: str | Path, *, require_state: bool = False) -> None:
+    """Restore learned triggers; strict evaluation rejects missing/mismatched state.
+
+    Non-strict training may start a new attack from a clean or differently attacked
+    checkpoint. Legacy fixed-trigger checkpoints remain readable.
+    """
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    saved = payload.get("attack_state")
+    if saved is None:
+        if require_state and attack.state_dict():
+            raise ValueError("Checkpoint is missing the learned attack state required for evaluation")
+        return
+    if saved["name"] != attack.config.name:
+        if require_state:
+            raise ValueError("Checkpoint attack name differs from the evaluation attack")
+        return
+    attack.load_state_dict(saved["state"])
 
 
 def validate_global_checkpoint(

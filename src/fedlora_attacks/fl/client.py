@@ -100,6 +100,8 @@ class LoRAClient:
                 sum(a != b for a, b in zip(labels, self.labels, strict=False))
                 + max(0, len(labels) - len(self.labels))
             )
+            if getattr(images, "triggered", None) is not None:
+                poisoned_examples = int(np.count_nonzero(images.triggered))
         else:
             texts, labels = self.attack.poison_dataset(
                 self.texts, self.labels, self.client_id, round_idx, rng
@@ -133,7 +135,8 @@ class LoRAClient:
         )
         if poisoned_examples is not None:
             update.metadata["poisoned_examples"] = poisoned_examples
-        if ("batch_penalty" in self.attack.HOOKS
+        if ("prepare_round" in self.attack.HOOKS
+                or "batch_penalty" in self.attack.HOOKS
                 or "paired_batch_loss" in self.attack.HOOKS
                 or "projected_batch" in self.attack.HOOKS):
             update.metadata.update(self.attack.batch_diagnostics(self.client_id, round_idx))
@@ -228,12 +231,18 @@ class LoRAClient:
                 clean_gradients = torch.autograd.grad(
                     clean_loss, params, allow_unused=True,
                 )
+                projection_builder = getattr(self.attack, "projection_from_clean_gradients", None)
+                if projection_builder is not None:
+                    projection = projection_builder(params, clean_gradients)
                 if backdoor_loss is None:
                     backdoor_gradients = (None,) * len(params)
                 else:
                     backdoor_gradients = torch.autograd.grad(
                         backdoor_loss, params, allow_unused=True,
                     )
+                gradient_recorder = getattr(self.attack, "record_projected_gradients", None)
+                if gradient_recorder is not None:
+                    gradient_recorder(params, clean_gradients, backdoor_gradients, backdoor_weight)
                 for parameter, clean_grad, backdoor_grad in zip(
                     params, clean_gradients, backdoor_gradients, strict=True
                 ):

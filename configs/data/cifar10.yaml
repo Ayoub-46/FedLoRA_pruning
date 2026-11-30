@@ -1,0 +1,7 @@
+# Official CIFAR-10: fixed stratified 45k/5k train/validation, official 10k test.
+name: cifar10
+num_train: null
+num_test: null
+num_labels: 10
+subsample_seed: 12345
+heldout_split: test

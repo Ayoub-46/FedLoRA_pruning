@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+  - cifar10_centroid_overlap
+
+experiment_name: cifar10_centroid_overlap_adapter_head
+output_dir: outputs/cifar10_centroid_overlap_adapter_head
+attack:
+  overlap_coordinates: adapter_and_head
+  overlap_family_weights:
+    adapter: 0.5
+    head: 0.5

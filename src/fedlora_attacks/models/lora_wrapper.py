@@ -136,7 +136,8 @@ def _build_clip(spec: ModelSpec, vocab_size: int):
 
 
 def _build_clip_classifier(
-    spec: ModelSpec, tokenizer, num_labels: int, class_names, vocab_size: int
+    spec: ModelSpec, tokenizer, num_labels: int, class_names, vocab_size: int,
+    prompt_templates=None,
 ):
     """CLIP + the frozen text-derived head, ready for LoRA attachment.
 
@@ -154,7 +155,8 @@ def _build_clip_classifier(
     if len(class_names) != int(num_labels):
         raise ValueError(f"{len(class_names)} class names for {num_labels} labels")
     clip = _build_clip(spec, vocab_size)
-    head = build_zeroshot_head(clip, tokenizer, list(class_names))
+    options = {} if prompt_templates is None else {"templates": prompt_templates}
+    head = build_zeroshot_head(clip, tokenizer, list(class_names), **options)
     classifier = (CLIPTrainableClassifier if spec.task == CLIP_TRAINABLE_CLS
                   else CLIPZeroShotClassifier)
     return classifier(clip, head)
@@ -337,6 +339,7 @@ def build_lora_model(
     *,
     max_length: int = 32,
     class_names: list[str] | tuple[str, ...] | None = None,
+    prompt_templates: tuple[str, ...] | None = None,
 ):
     """Build a tiny/HF base model, attach LoRA, and wrap it.
 
@@ -348,7 +351,8 @@ def build_lora_model(
         raise ValueError(f"Unsupported classification model task: {spec.task!r}")
     vocab_size = getattr(tokenizer, "vocab_size", 0)
     if spec.task in (CLIP_ZEROSHOT_CLS, CLIP_TRAINABLE_CLS):
-        base = _build_clip_classifier(spec, tokenizer, num_labels, class_names, vocab_size)
+        base = _build_clip_classifier(spec, tokenizer, num_labels, class_names, vocab_size,
+                                      prompt_templates)
     else:
         base = _build_base_model(spec, vocab_size, num_labels)
     # A scope turns the leaf list into a full-path regex. Without it PEFT matches by leaf

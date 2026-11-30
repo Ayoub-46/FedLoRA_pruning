@@ -1,0 +1,27 @@
+# A3FL Eq. 3 / Algorithm 1 adapted to CLIP + LoRA, with a shared learned image patch.
+name: image_a3fl
+malicious_client_ids: [0]
+attack_start_round: 0
+attack_stop_round: null
+target_label: 0
+poison_fraction: 0.25  # fraction of the entire client shard, including target-class rows
+poison_mode: replace
+patch_size: 16
+patch_value: 0.5
+patch_location: top_left
+patch_offset: 2
+# Trigger values and PGD step size are in cached, normalized image coordinates.
+trigger_min: -2.0
+trigger_max: 2.0
+trigger_lr: 0.01
+outer_steps: 200
+trigger_steps: 1
+batch_size: 64
+surrogate_steps: 1
+surrogate_lr: 0.01
+surrogate_momentum: 0.9
+surrogate_weight_decay: 0.0005
+# Bound private surrogate updates; record clipping counts in per-client diagnostics.
+surrogate_max_grad_norm: 1.0
+lambda_scale: 0.01
+adaptive_weighting: true  # cosine similarity over trainable parameter tensors

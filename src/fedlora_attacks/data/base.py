@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from .ag_news import load_ag_news
 from .banking77 import BANKING77_REPO, BANKING77_REVISION, load_banking77
+from .cifar10 import CIFAR10_SPLIT_SEED, load_cifar10
 from .eurosat import EUROSAT_CLASSES, PixelView, load_eurosat
 from .partition import Partition, dirichlet_partition, disjoint_label_partition
 from .sst2 import load_sst2
@@ -186,19 +188,16 @@ def build_dataset(
                 "official_test_size": 3_080,
             },
         )
-    if name == "eurosat":
-        # The label is the LAND-COVER CLASS, so label_names[label] is the stored CamelCase
-        # name and the same labels are the Dirichlet axis for a future federated arm.
-        # num_labels is PINNED to 10 for the same reason sst2 pins 2: it is a property of
-        # the dataset, and here it also sizes the frozen zero-shot head — a config that
-        # disagreed would build a classifier of the wrong width.
+    if name in ("eurosat", "cifar10"):
+        # Verified label order sizes the classifier and defines the partition axis.
         if server_clean_size < 0 or validation_size < 0:
             raise ValueError("reserved image split sizes must be non-negative")
         reserve = server_clean_size + validation_size
         requested = None if num_train is None else num_train + reserve
-        splits = load_eurosat(requested, num_test, subsample_seed, heldout_split=heldout_split)
+        loader = load_eurosat if name == "eurosat" else load_cifar10
+        splits = loader(requested, num_test, subsample_seed, heldout_split=heldout_split)
         if reserve >= len(splits.train_labels) and reserve:
-            raise ValueError("reserved image splits must leave EuroSAT client examples")
+            raise ValueError("reserved image splits must leave client examples")
         server_rows = list(range(server_clean_size))
         validation_rows = list(range(server_clean_size, reserve))
         client_rows = list(range(reserve, len(splits.train_labels)))
@@ -224,6 +223,11 @@ def build_dataset(
             validation_labels=(splits.train_labels[server_clean_size:reserve]
                                if validation_size else None),
             info={
+                **({"dataset": "cifar10", "split_protocol": splits.split_protocol,
+                    "split_seed": CIFAR10_SPLIT_SEED,
+                    "train_source_indices_sha256": hashlib.sha256(
+                        splits.train_pixels.indices[client_rows].astype("<i8").tobytes()).hexdigest()}
+                   if name == "cifar10" else {}),
                 "pixel_cache_key_train": splits.cache_key_train,
                 "pixel_cache_key_test": splits.cache_key_test,
                 # Which split every held-out number in this run was computed on. Reaches
@@ -240,7 +244,7 @@ def build_dataset(
         )
     raise KeyError(
         f"unknown dataset '{name}' (expected 'synthetic', 'sst2', 'ag_news', 'banking77', "
-        "or 'eurosat')"
+        "'eurosat', or 'cifar10')"
     )
 
 

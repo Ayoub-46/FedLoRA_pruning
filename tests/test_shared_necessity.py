@@ -2,8 +2,8 @@
 
 import pytest
 
-from fedlora_attacks.attacks.shared_necessity import _SharedNecessity
 from fedlora_attacks.config_compose import compose_config
+from fedlora_attacks.defenses.trigger_aware import TriggerAwarePruner
 from fedlora_attacks.runner import build_attack_from_cfg, run_experiment
 
 
@@ -50,7 +50,7 @@ def test_shared_necessity_config_rejects_invalid_weight():
 
 def test_shared_necessity_warmup_defers_masked_loss(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        _SharedNecessity, "_evaluate",
+        TriggerAwarePruner, "evaluate",
         lambda *_args, **_kwargs: (0.5, 0.0, 1.0),
     )
     cfg = compose_config([

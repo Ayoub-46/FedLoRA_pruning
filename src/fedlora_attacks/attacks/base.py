@@ -17,7 +17,7 @@ from ..utils.registry import Registry
 
 #: The hooks an attack may override. ``HOOKS`` declarations are checked against these.
 ATTACK_HOOKS = (
-    "poison_dataset", "poison_images", "batch_penalty",
+    "prepare_round", "poison_dataset", "poison_images", "batch_penalty",
     "projected_batch", "paired_batch_loss", "transform_update",
 )
 
@@ -93,6 +93,9 @@ class Attack(Protocol):
 
     def is_malicious(self, client_id: int) -> bool: ...
     def is_active(self, client_id: int, round_idx: int) -> bool: ...
+    def prepare_round(self, model, images, labels, client_id, round_idx, device, rng) -> None: ...
+    def state_dict(self) -> dict: ...
+    def load_state_dict(self, state: dict) -> None: ...
     def poison_dataset(
         self,
         texts: list[str],
@@ -150,6 +153,17 @@ class BaseAttack:
             return False
         rounds = self.config.active_rounds
         return rounds is None or round_idx in rounds
+
+    def prepare_round(self, model, images, labels, client_id, round_idx, device, rng):
+        """Optional preparation using one selected malicious client's private shard."""
+
+    def state_dict(self) -> dict:
+        """Tensor/primitive-only attack state stored with global checkpoints."""
+        return {}
+
+    def load_state_dict(self, state: dict) -> None:
+        if state:
+            raise ValueError(f"{type(self).__name__} does not accept learned attack state")
 
     def poison_dataset(self, texts, labels, client_id, round_idx, rng):
         return texts, labels

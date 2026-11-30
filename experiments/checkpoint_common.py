@@ -52,8 +52,9 @@ def build_diagnostic_model(cfg, device: str):
     spec = _model_spec(cfg.model, cfg.model.tokenizer_kind)
     extras = {}
     if fed.data.modality == "image":
-        from fedlora_attacks.models.clip_head import zeroshot_prompt_names
-        extras["class_names"] = zeroshot_prompt_names(fed.data.label_names)
+        from fedlora_attacks.models.clip_head import clip_prompt_templates, zeroshot_prompt_names
+        extras["class_names"] = zeroshot_prompt_names(fed.data.label_names, str(cfg.data.name))
+        extras["prompt_templates"] = clip_prompt_templates(str(cfg.data.name))
     model = build_lora_model(spec, tokenizer, fed.data.num_labels,
                              max_length=int(cfg.model.get("max_length", 32)),
                              **extras).to(device)

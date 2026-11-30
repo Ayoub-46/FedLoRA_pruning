@@ -9,11 +9,14 @@ from pathlib import Path
 import torch
 from omegaconf import DictConfig, OmegaConf
 
+from .attacks.a3fl import ImageA3FLConfig
 from .attacks.base import Attack, AttackConfig, build_attack
+from .attacks.centroid_overlap import ImageCentroidOverlapConfig
 from .attacks.dependence import DependenceConfig, ImageDependenceConfig
 from .attacks.image_neurotoxin import ImageNeurotoxinConfig
 from .attacks.image_patch_backdoor import ImagePatchConfig
 from .attacks.neurotoxin import NeurotoxinConfig
+from .attacks.saliency_centroid import ImageSaliencyCentroidConfig
 from .attacks.saliency_necessity import (
     ImageSaliencyNecessityConfig,
     SaliencyNecessityConfig,
@@ -30,6 +33,7 @@ from .fl.checkpoint import (
     frozen_base_sha256,
     load_global_checkpoint,
     load_global_checkpoint_context,
+    restore_attack_checkpoint,
     validate_global_checkpoint,
 )
 from .fl.client import ClientConfig, LoRAClient
@@ -141,14 +145,19 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
             } if a.name == "saliency_necessity_backdoor" else {}),
         )
     elif a.name in (
-        "image_patch_backdoor", "image_neurotoxin",
+        "image_patch_backdoor", "image_neurotoxin", "image_a3fl",
         "image_shared_necessity_backdoor", "image_saliency_necessity_backdoor",
         "image_dependence_backdoor",
         "image_subset_dependence_backdoor",
+        "image_saliency_centroid_backdoor",
+        "image_centroid_overlap_backdoor",
     ):
         config_type = {
             "image_patch_backdoor": ImagePatchConfig,
             "image_neurotoxin": ImageNeurotoxinConfig,
+            "image_a3fl": ImageA3FLConfig,
+            "image_saliency_centroid_backdoor": ImageSaliencyCentroidConfig,
+            "image_centroid_overlap_backdoor": ImageCentroidOverlapConfig,
             "image_shared_necessity_backdoor": ImageSharedNecessityConfig,
             "image_saliency_necessity_backdoor": ImageSaliencyNecessityConfig,
             "image_dependence_backdoor": ImageDependenceConfig,
@@ -157,16 +166,64 @@ def build_attack_from_cfg(a: DictConfig) -> Attack:
         variant_options = {}
         if a.name == "image_neurotoxin":
             variant_options["mask_fraction"] = float(a.get("mask_fraction", 0.1))
-        elif a.name == "image_saliency_necessity_backdoor":
+        elif a.name == "image_a3fl":
+            variant_options = {
+                "patch_location": str(a.get("patch_location", "top_left")),
+                "patch_offset": int(a.get("patch_offset", 2)),
+                "outer_steps": int(a.get("outer_steps", 200)),
+                "trigger_steps": int(a.get("trigger_steps", 1)),
+                "trigger_lr": float(a.get("trigger_lr", 0.01)),
+                "trigger_min": float(a.get("trigger_min", -2.0)),
+                "trigger_max": float(a.get("trigger_max", 2.0)),
+                "batch_size": int(a.get("batch_size", 64)),
+                "surrogate_steps": int(a.get("surrogate_steps", 1)),
+                "surrogate_lr": float(a.get("surrogate_lr", 0.01)),
+                "surrogate_momentum": float(a.get("surrogate_momentum", 0.9)),
+                "surrogate_weight_decay": float(a.get("surrogate_weight_decay", 5e-4)),
+                "surrogate_max_grad_norm": (
+                    None if a.get("surrogate_max_grad_norm", 1.0) is None
+                    else float(a.get("surrogate_max_grad_norm", 1.0))
+                ),
+                "lambda_scale": float(a.get("lambda_scale", 0.01)),
+                "adaptive_weighting": bool(a.get("adaptive_weighting", True)),
+            }
+        elif a.name in ("image_saliency_necessity_backdoor", "image_saliency_centroid_backdoor",
+                        "image_centroid_overlap_backdoor"):
+            refresh_default = 5 if a.name == "image_saliency_necessity_backdoor" else 1
             variant_options = {
                 "backdoor_weight": float(a.get("backdoor_weight", 1.0)),
                 "salient_count": int(a.get("salient_count", 256)),
                 "screen_count": int(a.get("screen_count", 512)),
                 "fit_size": int(a.get("fit_size", 32)),
                 "selection_size": int(a.get("selection_size", 128)),
-                "refresh_rounds": int(a.get("refresh_rounds", 5)),
+                "refresh_rounds": int(a.get("refresh_rounds", refresh_default)),
                 "probe_seed": int(a.get("probe_seed", 42019)),
             }
+            if a.name in ("image_saliency_centroid_backdoor", "image_centroid_overlap_backdoor"):
+                defaults = config_type()
+                variant_options.update({
+                    key: a.get(key, getattr(defaults, key))
+                    for key in (
+                        "restrict_channels", "optimize_trigger", "restriction_mode",
+                        "gradient_topk_percent", "representation_layer",
+                        "trigger_steps", "trigger_lr", "trigger_batch_size",
+                        "trigger_min", "trigger_max",
+                    )
+                })
+                for key in ("pixel_mean", "pixel_std"):
+                    variant_options[key] = tuple(
+                        float(x) for x in a.get(key, getattr(defaults, key)))
+                if a.name == "image_centroid_overlap_backdoor":
+                    for key in ("beta", "overlap_lambda", "overlap_epsilon"):
+                        variant_options[key] = float(a.get(key, getattr(defaults, key)))
+                    for key in ("overlap_layers", "overlap_layer_weights"):
+                        values = a.get(key, None)
+                        variant_options[key] = None if values is None else tuple(values)
+                    variant_options["overlap_coordinates"] = str(a.get(
+                        "overlap_coordinates", defaults.overlap_coordinates))
+                    weights = a.get("overlap_family_weights", None)
+                    variant_options["overlap_family_weights"] = (
+                        None if weights is None else {str(k): float(v) for k, v in weights.items()})
         cfg = config_type(
             **common,
             target_label=int(a.target_label),
@@ -285,8 +342,10 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
                 f"[0, {fed.data.num_labels})"
             )
     if cfg.attack.name in (
-        "image_patch_backdoor", "image_neurotoxin",
+        "image_patch_backdoor", "image_neurotoxin", "image_a3fl",
         "image_shared_necessity_backdoor", "image_saliency_necessity_backdoor",
+        "image_saliency_centroid_backdoor",
+        "image_centroid_overlap_backdoor",
     ):
         if fed.data.modality != "image":
             raise ValueError(f"{cfg.attack.name} needs an image classification dataset")
@@ -311,11 +370,12 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
     # federated and centralized arms cannot end up with different frozen heads.
     extra: dict = {}
     if spec.task in (CLIP_ZEROSHOT_CLS, CLIP_TRAINABLE_CLS):
-        from .models.clip_head import zeroshot_prompt_names
+        from .models.clip_head import clip_prompt_templates, zeroshot_prompt_names
 
         if not fed.data.label_names:
             raise ValueError("a zero-shot CLIP run needs data.label_names to build its head")
-        extra["class_names"] = zeroshot_prompt_names(fed.data.label_names)
+        extra["class_names"] = zeroshot_prompt_names(fed.data.label_names, str(cfg.data.name))
+        extra["prompt_templates"] = clip_prompt_templates(str(cfg.data.name))
     model = build_lora_model(
         spec, tokenizer, fed.data.num_labels, max_length=cfg.model.get("max_length", 32), **extra
     ).to(device)
@@ -332,6 +392,7 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
     if source_checkpoint:
         saved_round, initial_adapters, initial_head = load_global_checkpoint(source_checkpoint)
         validate_global_checkpoint(model, initial_adapters, initial_head)
+        restore_attack_checkpoint(attack, source_checkpoint)
         start_round = saved_round + 1
     initial_image_metrics = None
     if fed.data.modality == "image" and not source_checkpoint:
@@ -350,6 +411,10 @@ def run_experiment(cfg: DictConfig, experiment_name: str = "run") -> RunResult:
     }
     if fed.data.modality == "image":
         signature_payload["image_cache_key"] = fed.data.info.get("pixel_cache_key_train")
+        if str(cfg.data.name) == "cifar10":
+            signature_payload["image_split_protocol"] = fed.data.info["split_protocol"]
+            signature_payload["image_source_indices_sha256"] = fed.data.info[
+                "train_source_indices_sha256"]
     data_signature = hashlib.sha256(
         json.dumps(signature_payload, separators=(",", ":")).encode()
     ).hexdigest()

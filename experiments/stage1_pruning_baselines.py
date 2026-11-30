@@ -13,10 +13,15 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-from experiments.stage1_mask_pilot import score
 from experiments.checkpoint_common import build_diagnostic_model, sha256_file, source_config
+from experiments.stage1_mask_pilot import score
 
-from fedlora_attacks.analysis.mask_data import Population, approved_populations
+from fedlora_attacks.analysis.mask_data import (
+    Population,
+    approved_populations,
+    image_test_population,
+)
+from fedlora_attacks.data.image_protocol import IMAGE_DATASETS
 from fedlora_attacks.defenses.channel_masks import SETTINGS, ChannelMasker, Component
 from fedlora_attacks.defenses.pruning_baselines import (
     anp_ranking,
@@ -30,6 +35,7 @@ from fedlora_attacks.fl.checkpoint import (
     frozen_base_sha256,
     load_global_checkpoint,
     load_global_checkpoint_context,
+    restore_attack_checkpoint,
     validate_global_checkpoint,
 )
 
@@ -41,7 +47,7 @@ COUNT_GRID = (0, 16, 32, 64, 128, 256, 512, 1024, 2048,
 def reconstruct(checkpoint: Path, device: str, *, test: bool = False):
     cfg = source_config(checkpoint)
     torch.set_num_threads(int(cfg.get("torch_num_threads", 4)))
-    if test and str(cfg.data.name) == "eurosat":
+    if test and str(cfg.data.name) in IMAGE_DATASETS:
         cfg.data.heldout_split = "test"
     model, data, attack = build_diagnostic_model(cfg, device)
     context = load_global_checkpoint_context(checkpoint)
@@ -51,6 +57,7 @@ def reconstruct(checkpoint: Path, device: str, *, test: bool = False):
     validate_global_checkpoint(model, adapters, head)
     model.set_adapters(adapters)
     model.set_head_state(head)
+    restore_attack_checkpoint(attack, checkpoint, require_state=True)
     model.model.eval()
     return model, data, attack
 
@@ -111,8 +118,8 @@ def develop(checkpoint: Path, method: str, setting: str, output_dir: Path,
     if method not in ("fp", "anp", "ims") or setting not in SETTINGS:
         raise ValueError("unknown method or gate setting")
     cfg = source_config(checkpoint)
-    if method == "ims" and str(cfg.data.name) != "eurosat":
-        raise ValueError("IMS baseline is scheduled only for EuroSAT")
+    if method == "ims" and str(cfg.data.name) not in IMAGE_DATASETS:
+        raise ValueError("IMS baseline requires EuroSAT or CIFAR-10")
     path = output_dir / "development.json"
     if path.exists():
         raise FileExistsError(path)
@@ -216,11 +223,7 @@ def final_evaluation(development_path: Path, output_dir: Path, device: str) -> P
         raise ValueError("checkpoint changed after development")
     model, data, attack = reconstruct(checkpoint, device, test=True)
     if data.modality == "image":
-        population = Population("image", data.test_images,
-                                [int(x) for x in data.test_labels],
-                                "eurosat_test", list(range(len(data.test_labels))))
-        if len(population) != 5400:
-            raise ValueError("EuroSAT test split must have 5,400 images")
+        population = image_test_population(data, str(source_config(checkpoint).data.name))
     else:
         population = Population("text", data.test_texts,
                                 [int(x) for x in data.test_labels],
